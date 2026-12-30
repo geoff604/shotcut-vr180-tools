@@ -82,9 +82,11 @@ Copy the entire `build/VR180StereoPlacer.ofx.bundle` folder into your OpenFX plu
 
 Then in Shotcut:
 1. Enable **`Settings > Allow External Plugins`** and restart Shotcut.
-2. Launch Shotcut once with `--experimental` (e.g., `"C:\Program Files\Shotcut\shotcut.exe" --experimental`).
-3. Select a clip/track, open the **Filters** panel, click **+** (Add a Filter), then click the **settings gear icon** to open **Manage Add-on Filters**.
+2. Launch Shotcut with `--experimental` (e.g., `"C:\Program Files\Shotcut\shotcut.exe" --experimental`; you can add `--experimental` to your shortcut target).
+3. Select a clip/track, open the **Filters** panel, click **+** (Add a Filter), then click the **build/wrench icon** (**Manage Add-on Filters**) to the left of **Favorite**.
 4. Search for **VR180 Stereo Placer**, check its box, and click **OK**.
+
+*(Note: In Shotcut 26.11, your enabled add-ons are saved in `shotcut.ini`, but you still need `--experimental` on each launch for add-on OpenFX filters to load.)*
 
 ### 3. Use in a Timeline
 

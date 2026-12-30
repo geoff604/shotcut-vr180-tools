@@ -17,11 +17,12 @@ Copy `build/frei0r/vr180_anaglyph_preview.dll` (Windows) or `vr180_anaglyph_prev
 
 1. If you set `OFX_PLUGIN_PATH`, restart Shotcut so it picks up the new variable. Open **Settings > Allow External Plugins** (added in Shotcut 26.9; defaults to off) and restart Shotcut.
    - If Shotcut crashes within 30 seconds of launch due to any external plugin, it automatically restarts in safe mode with external plugins disabled.
-2. Launch Shotcut once with `--experimental` to unlock the add-on filter manager:
-   - **Windows:** `"C:\Program Files\Shotcut\shotcut.exe" --experimental` *(adjust path if installed elsewhere)*
+2. Launch Shotcut with `--experimental` so Shotcut loads add-on OpenFX filters and unlocks the add-on filter manager:
+   - **Windows:** `"C:\Program Files\Shotcut\shotcut.exe" --experimental` *(adjust path if installed elsewhere; add `--experimental` to your shortcut target for convenience)*
    - **macOS:** `open -a shotcut --args --experimental`
    - **Linux:** `shotcut --experimental`
-3. Select a clip or track (or **Output**), open the **Filters** panel, click **+** (Add a Filter), then click the **settings gear icon** to open **Manage Add-on Filters**. Search for **VR180 Anaglyph Preview**, check its box, and click **OK**.
+3. Select a clip or track (or **Output**), open the **Filters** panel, click **+** (Add a Filter), then click the **build/wrench icon** (**Manage Add-on Filters**) to the left of **Favorite**. Search for **VR180 Anaglyph Preview**, check its box, and click **OK**.
+   - Note: In Shotcut 26.11, your selection is saved in `shotcut.ini` (`addOnServices`), but you still need `--experimental` on each launch for add-on OpenFX filters to load.
 4. *(Optional permanent custom UI)* Open the filter once, open **View > Application Log**, scroll to the bottom for the generated `.qml` temporary file paths, copy `meta.qml` and `ui.qml` before closing Shotcut, and place them in your App Data Directory under `extensions/filters/vr180_anaglyph_preview_ofx/`. Move the **Enable Anaglyph** toggle to the top if desired.
 
 ## 3. Three Easy Ways to Switch 3D Preview On/Off

@@ -114,14 +114,14 @@ Copy both `build/*.ofx.bundle` folders to:
 
 1. Close and reopen Shotcut so it picks up any newly set `OFX_PLUGIN_PATH`.
 2. Turn on **Settings > Allow External Plugins** (defaults to off) and restart Shotcut.
-3. Launch Shotcut once with the `--experimental` flag so the add-on filter manager is shown:
-   - **Windows:** `"C:\Program Files\Shotcut\shotcut.exe" --experimental` *(adjust path if installed elsewhere, e.g., `D:\Program Files\Shotcut\shotcut.exe`)*
+3. Launch Shotcut with the `--experimental` flag so Shotcut loads add-on OpenFX filters and shows the add-on filter manager:
+   - **Windows:** `"C:\Program Files\Shotcut\shotcut.exe" --experimental` *(adjust path if installed elsewhere; you can also append `--experimental` to your desktop shortcut target so you don't have to run it from a terminal)*
    - **macOS:** `open -a shotcut --args --experimental`
    - **Linux:** `shotcut --experimental`
-4. Select a clip or track on the timeline (or the **Output** track), open the **Filters** panel, click **+** (Add a Filter), then click the **settings gear icon** to open **Manage Add-on Filters**.
+4. Select a clip or track on the timeline (or the **Output** track), open the **Filters** panel, click **+** (Add a Filter), then click the **build/wrench icon** (**Manage Add-on Filters**) to the left of the **Favorite** button.
 5. Search for **VR180 Anaglyph Preview** and **VR180 Stereo Placer**, check both boxes, and click **OK**.
 
-Once enabled, both plugins remain available in your regular **Filters** menu on future launches.
+Your selections are saved in `shotcut.ini` (`addOnServices`), but in Shotcut 26.11 you currently still need to launch with `--experimental` each time for add-on OpenFX filters to load (or install permanent `meta.qml` + `ui.qml` wrappers in your App Data Directory under `extensions/filters/` — see [usage-and-shotcut-setup.md](vr180-anaglyph-preview/docs/usage-and-shotcut-setup.md)).
 
 > **Important (Anaglyph Preview):** Remember to turn off **Enable Anaglyph** (or hide the Adjustment Clip track) before exporting your final VR180 video so preview colors are not baked into the render.
 
