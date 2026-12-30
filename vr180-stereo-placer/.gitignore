@@ -1,0 +1,33 @@
+# Build outputs & fetched external headers
+build/
+openfx/
+*.ofx.bundle/
+*.ofx
+*.dll
+*.so
+*.dylib
+*.o
+*.obj
+*.lib
+*.exp
+*.pdb
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Test renders & media
+*.png
+*.jpg
+*.jpeg
+*.mp4
+*.mov
+*.mkv
+*.mlt
+
+# Editors & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,138 @@
+# VR180 Stereo Placer for Shotcut
+
+Place flat transparent text, logos, and graphics onto side-by-side (SBS) equirectangular VR180 video in **Shotcut** from a **single overlay track (`V2`)**—with true 3D viewing distance (meters), yaw, pitch, roll, horizontal FOV, IPD adjustment, and optical infinity lock.
+
+This repository includes:
+
+- **`ofx/`** — **Recommended:** 32-bit float / 16-bit / optional 8-bit **OpenFX** plugin (`vr180_stereo_place_ofx.c`), with thread-safe multi-resolution trig caching, HDR/unclamped float support, premultiplied & straight alpha handling, and once-per-mode-change logging.
+- **`frei0r/`** — Lightweight **8-bit `frei0r`** plugin (`vr180_stereo_place.c`) plus Shotcut 26.6+ custom Qt 6 QML extension (`meta.qml`, `ui.qml`).
+- **`tools/`** — CLI stereo pixel-offset calculator (`stereo_offset_calc.py`) and exact 16-bit PNG banding checker (`check_bitdepth.py`).
+- **`docs/`** — Manual dual-track Shotcut guide, 10-bit timeline checklist, and math/architecture notes.
+- **`tests/`** — Python math verification suite (`verify_math.py`).
+
+## Repository Structure
+
+```text
+vr180-stereo-placer/
+├── .gitignore
+├── LICENSE                                  # MIT License
+├── Makefile                                 # Build targets (Linux, Win64 MinGW, tests)
+├── CMakeLists.txt                           # Alternative CMake build
+├── ofx/
+│   ├── vr180_stereo_place_ofx.c             # 32-bit float / 16-bit / 8-bit OpenFX plugin
+│   ├── Info.plist                           # macOS bundle metadata template
+│   └── build.sh                             # Fetches OpenFX headers & builds .ofx.bundle
+├── frei0r/
+│   ├── vr180_stereo_place.c                 # 8-bit RGBA8888 frei0r 1.2 plugin
+│   ├── build.sh                             # Builds .so (Linux) & .dll (Win64 MinGW)
+│   └── shotcut-extension/extensions/filters/vr180_stereo_place/
+│       ├── meta.qml
+│       └── ui.qml
+├── tools/
+│   ├── stereo_offset_calc.py                # Manual Δx / Pos X calculator & subject matcher
+│   └── check_bitdepth.py                    # Pure-stdlib + NumPy 16-bit PNG bit-depth test
+├── docs/
+│   ├── manual-shotcut-workflow.md
+│   ├── 10bit-timeline-guide.md
+│   └── architecture-and-notes.md
+└── tests/
+    └── verify_math.py                       # Projection, basis, disparity & table tests
+```
+
+## Quick Start: OpenFX Plugin (Recommended)
+
+### 1. Build (Linux or Ubuntu WSL for Windows `.ofx`)
+
+Install build dependencies once on Ubuntu / WSL:
+
+```bash
+sudo apt update && sudo apt install -y git gcc make gcc-mingw-w64-x86-64
+```
+
+Then run:
+
+```bash
+./ofx/build.sh
+# Or strictly disallow 8-bit negotiation:
+# NO_BYTE=1 ./ofx/build.sh
+```
+
+This clones the official BSD-licensed OpenFX C headers into `openfx/` (gitignored) and builds `build/VR180StereoPlacer.ofx.bundle` containing `Win64/VR180StereoPlacer.ofx` and/or `Linux-x86-64/VR180StereoPlacer.ofx`.
+
+### 2. Install & Enable in Shotcut
+
+Copy the entire `build/VR180StereoPlacer.ofx.bundle` folder into your system OFX plugins directory:
+
+- **Windows:** `C:\Program Files\Common Files\OFX\Plugins\VR180StereoPlacer.ofx.bundle\` *(survives Shotcut upgrades)*
+- **Linux:** `/usr/OFX/Plugins/VR180StereoPlacer.ofx.bundle/` *(or set `OFX_PLUGIN_PATH`)*
+
+In Shotcut, enable **`Settings > Allow External Plugins`**, then restart Shotcut.
+
+### 3. Use in a Timeline
+
+1. Put your stitched 2:1 SBS VR180 footage on **V1**.
+2. Add a transparent text clip (**`Open Other > Text`** → `transparent` preset) on **V2**. Keep `Text: Simple` centered at full timeline resolution (`W × H`).
+3. Add **`VR180 Stereo Placer`** (under **Filters > Video**, group `VR180`) **directly below** `Text: Simple`.
+4. Adjust **Yaw**, **Pitch**, **Roll**, **Horizontal FOV**, **Distance (m)**, and **IPD (mm)**—or toggle **Lock at Infinity**.
+5. Quick orientation check: bump **Pitch** to `+15°` and confirm the text moves **upward**.
+
+### Runtime Diagnostics
+
+The OpenFX plugin logs one line to `stderr` whenever the negotiated `(depth, src size, render window, alpha mode)` changes:
+
+```text
+[VR180StereoPlacer] depth=OfxBitDepthFloat src=8192x4096 win=8192x4096 (full) alpha=unpremult trig_cache=miss
+```
+
+Control verbosity via environment variable:
+- unset (default): log once per distinct mode/window change
+- `VR180_OFX_LOG=0`: disable logging
+- `VR180_OFX_LOG=all`: log every render call
+
+## Alternative: `frei0r` Plugin + Custom QML UI (8-Bit Only)
+
+If you prefer not to enable Shotcut's external plugin toggle and only work in 8-bit SDR:
+
+1. Install headers & build:
+   ```bash
+   sudo apt install -y frei0r-plugins-dev gcc-mingw-w64-x86-64
+   ./frei0r/build.sh
+   ```
+2. Copy `build/frei0r/vr180_stereo_place.dll` to `C:\Program Files\Shotcut\lib\frei0r-1\` (or `.so` to Shotcut's Linux `lib/frei0r-1/`).
+3. Copy `frei0r/shotcut-extension/extensions/filters/vr180_stereo_place/` into Shotcut's App Data Directory (**`Settings > App Data Directory > Show…`** → `extensions/filters/`).
+4. Restart Shotcut and check **`View > Application Log`** if needed.
+
+## Utilities & Tests
+
+```bash
+# Run projection math verification suite
+python3 tests/verify_math.py
+
+# Print manual Shotcut offset table or compute custom distance / subject match
+python3 tools/stereo_offset_calc.py --table
+python3 tools/stereo_offset_calc.py --width 8640 --distance 2.5 --ipd 63
+python3 tools/stereo_offset_calc.py --width 8192 --match 1800 5868
+
+# Check whether Shotcut kept 10-bit depth during V1 + V2 compositing
+python3 tools/check_bitdepth.py frame_no_text.png frame_with_text.png --box 100 100 300 300
+```
+
+## Initializing Your Git Repo
+
+```bash
+unzip vr180-stereo-placer.zip
+cd vr180-stereo-placer
+git init -b main
+git add .
+git commit -m "Initial commit: VR180 Stereo Placer (OpenFX & frei0r)"
+```
+
+## Documentation
+
+- [`docs/manual-shotcut-workflow.md`](docs/manual-shotcut-workflow.md) — Built-in dual-track filter guide and reference table
+- [`docs/10bit-timeline-guide.md`](docs/10bit-timeline-guide.md) — Keeping Shotcut 10-bit end to end
+- [`docs/architecture-and-notes.md`](docs/architecture-and-notes.md) — Ray-plane math, trig cache, logging, and 8-bit performance notes
+
+## License
+
+MIT License — see [`LICENSE`](LICENSE).

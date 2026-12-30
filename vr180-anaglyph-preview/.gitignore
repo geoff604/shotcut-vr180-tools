@@ -1,0 +1,10 @@
+build/
+openfx/
+*.o
+*.so
+*.dll
+*.ofx
+*.dylib
+*.ofx.bundle/
+__pycache__/
+.DS_Store
