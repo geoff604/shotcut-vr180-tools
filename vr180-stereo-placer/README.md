@@ -59,14 +59,32 @@ Then run:
 
 This clones the official BSD-licensed OpenFX C headers into `openfx/` (gitignored) and builds `build/VR180StereoPlacer.ofx.bundle` containing `Win64/VR180StereoPlacer.ofx` and/or `Linux-x86-64/VR180StereoPlacer.ofx`.
 
+### 1b. Direct Windows 11 Build (PowerShell + WinLibs / MinGW-w64)
+
+Install GCC once if needed: `winget install --id BrechtSanders.WinLibs.POSIX.UCRT --exact` (then open a new PowerShell window).
+
+```powershell
+git clone --depth 1 https://github.com/AcademySoftwareFoundation/openfx.git
+New-Item -ItemType Directory -Force "build\VR180StereoPlacer.ofx.bundle\Contents\Win64" | Out-Null
+gcc -std=c11 -O3 -Wall -Wextra -shared -fvisibility=hidden `
+    -I"openfx\include" ofx\vr180_stereo_place_ofx.c -lm -static-libgcc `
+    -o "build\VR180StereoPlacer.ofx.bundle\Contents\Win64\VR180StereoPlacer.ofx"
+```
+
 ### 2. Install & Enable in Shotcut
 
-Copy the entire `build/VR180StereoPlacer.ofx.bundle` folder into your system OFX plugins directory:
+Copy the entire `build/VR180StereoPlacer.ofx.bundle` folder into your OpenFX plugins directory:
 
-- **Windows:** `C:\Program Files\Common Files\OFX\Plugins\VR180StereoPlacer.ofx.bundle\` *(survives Shotcut upgrades)*
-- **Linux:** `/usr/OFX/Plugins/VR180StereoPlacer.ofx.bundle/` *(or set `OFX_PLUGIN_PATH`)*
+- **Windows (system-wide, requires admin):** `C:\Program Files\Common Files\OFX\Plugins\VR180StereoPlacer.ofx.bundle\` *(survives Shotcut upgrades)*
+- **Windows (per-user, no admin):** `%LOCALAPPDATA%\OFX\Plugins\VR180StereoPlacer.ofx.bundle\` with user env var `OFX_PLUGIN_PATH` set to `%LOCALAPPDATA%\OFX\Plugins`
+- **Linux:** `/usr/local/OFX/Plugins/VR180StereoPlacer.ofx.bundle/` *(or `/usr/OFX/Plugins/`, or set `OFX_PLUGIN_PATH`)*
+- **macOS:** `~/Library/OFX/Plugins/VR180StereoPlacer.ofx.bundle/` *(or `/Library/OFX/Plugins/`)*
 
-In Shotcut, enable **`Settings > Allow External Plugins`**, then restart Shotcut.
+Then in Shotcut:
+1. Enable **`Settings > Allow External Plugins`** and restart Shotcut.
+2. Launch Shotcut once with `--experimental` (e.g., `"C:\Program Files\Shotcut\shotcut.exe" --experimental`).
+3. Select a clip/track, open the **Filters** panel, click **+** (Add a Filter), then click the **settings gear icon** to open **Manage Add-on Filters**.
+4. Search for **VR180 Stereo Placer**, check its box, and click **OK**.
 
 ### 3. Use in a Timeline
 

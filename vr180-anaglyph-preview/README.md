@@ -59,13 +59,15 @@ sudo apt install -y gcc-mingw-w64-x86-64
 ./frei0r/build.sh
 ```
 
-### Direct Windows 11 Build (MSYS2 / MinGW-w64 PowerShell)
+### Direct Windows 11 Build (PowerShell + WinLibs / MinGW-w64)
+Install GCC once if needed: `winget install --id BrechtSanders.WinLibs.POSIX.UCRT --exact` (then open a new PowerShell window).
+
 ```powershell
 git clone --depth 1 https://github.com/AcademySoftwareFoundation/openfx.git
-mkdir -p "VR180AnaglyphPreview.ofx.bundle\Contents\Win64"
+New-Item -ItemType Directory -Force "build\VR180AnaglyphPreview.ofx.bundle\Contents\Win64" | Out-Null
 gcc -std=c11 -O3 -Wall -Wextra -shared -fvisibility=hidden `
     -I"openfx\include" ofx\vr180_anaglyph_ofx.c -lm -static-libgcc `
-    -o "VR180AnaglyphPreview.ofx.bundle\Contents\Win64\VR180AnaglyphPreview.ofx"
+    -o "build\VR180AnaglyphPreview.ofx.bundle\Contents\Win64\VR180AnaglyphPreview.ofx"
 ```
 
 See `docs/usage-and-shotcut-setup.md` for Shotcut installation, `--experimental` registration, Adjustment Clip eye-icon toggling, and custom QML UI tips.

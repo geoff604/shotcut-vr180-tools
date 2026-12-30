@@ -5,8 +5,9 @@
 ### OpenFX (Recommended — 8-bit, 16-bit, and 32-bit float + CPU multi-threading)
 Copy `build/VR180AnaglyphPreview.ofx.bundle` into your OS OpenFX directory:
 
-* **Windows:** `C:\Program Files\Common Files\OFX\Plugins\VR180AnaglyphPreview.ofx.bundle`
-* **Linux:** `/usr/local/OFX/Plugins/VR180AnaglyphPreview.ofx.bundle` (or `/usr/OFX/Plugins/`)
+* **Windows (system-wide, requires admin):** `C:\Program Files\Common Files\OFX\Plugins\VR180AnaglyphPreview.ofx.bundle`
+* **Windows (per-user, no admin):** `%LOCALAPPDATA%\OFX\Plugins\VR180AnaglyphPreview.ofx.bundle` with user env var `OFX_PLUGIN_PATH` set to `%LOCALAPPDATA%\OFX\Plugins`
+* **Linux:** `/usr/local/OFX/Plugins/VR180AnaglyphPreview.ofx.bundle` (or `/usr/OFX/Plugins/`, or set `OFX_PLUGIN_PATH`)
 * **macOS:** `~/Library/OFX/Plugins/VR180AnaglyphPreview.ofx.bundle` (or `/Library/OFX/Plugins/`)
 
 ### frei0r Fallback (8-bit RGBA + Optional Native QML Panel)
@@ -14,13 +15,13 @@ Copy `build/frei0r/vr180_anaglyph_preview.dll` (Windows) or `vr180_anaglyph_prev
 
 ## 2. Enable External OpenFX Plugins in Shotcut
 
-1. Open **Settings > Allow External Plugins** (added in Shotcut 26.9; defaults to off) and restart Shotcut.
+1. If you set `OFX_PLUGIN_PATH`, restart Shotcut so it picks up the new variable. Open **Settings > Allow External Plugins** (added in Shotcut 26.9; defaults to off) and restart Shotcut.
    - If Shotcut crashes within 30 seconds of launch due to any external plugin, it automatically restarts in safe mode with external plugins disabled.
-2. Launch Shotcut once with `--experimental` to register the filter UI:
-   - **Windows:** `"C:\Program Files\Shotcut\shotcut.exe" --experimental`
+2. Launch Shotcut once with `--experimental` to unlock the add-on filter manager:
+   - **Windows:** `"C:\Program Files\Shotcut\shotcut.exe" --experimental` *(adjust path if installed elsewhere)*
    - **macOS:** `open -a shotcut --args --experimental`
    - **Linux:** `shotcut --experimental`
-3. Open **Filters > Manage Add-on Filters**, search for **VR180 Anaglyph Preview**, check its box, and click **OK**.
+3. Select a clip or track (or **Output**), open the **Filters** panel, click **+** (Add a Filter), then click the **settings gear icon** to open **Manage Add-on Filters**. Search for **VR180 Anaglyph Preview**, check its box, and click **OK**.
 4. *(Optional permanent custom UI)* Open the filter once, open **View > Application Log**, scroll to the bottom for the generated `.qml` temporary file paths, copy `meta.qml` and `ui.qml` before closing Shotcut, and place them in your App Data Directory under `extensions/filters/vr180_anaglyph_preview_ofx/`. Move the **Enable Anaglyph** toggle to the top if desired.
 
 ## 3. Three Easy Ways to Switch 3D Preview On/Off
