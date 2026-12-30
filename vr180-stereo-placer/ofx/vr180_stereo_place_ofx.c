@@ -59,7 +59,7 @@ static inline void vr180_unlock(vr180_lock_t *l) { pthread_mutex_unlock(l); }
 #  define M_PI 3.14159265358979323846
 #endif
 
-#define PLUGIN_ID              "com.geoff604.vr180_stereo_placer"
+#define PLUGIN_ID              "com.geoffmobile.vr180_stereo_placer"
 #define VR180_TRIG_CACHE_SLOTS 8
 #define VR180_LOG_HISTORY      8
 
