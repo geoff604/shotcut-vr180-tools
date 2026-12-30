@@ -6,7 +6,7 @@ OpenFX (and optional 8-bit `frei0r`) plugins for editing **Side-by-Side VR180** 
 
 | Folder | Plugin Name | OpenFX ID | Purpose |
 |---|---|---|---|
-| [`vr180-anaglyph-preview`](vr180-anaglyph-preview/README.md) | **VR180 Anaglyph Preview** | `com.geoffmobile.vr180anaglyph` | Real-time red/cyan & pure red/blue 3D glasses preview (8/16/32f, multi-threaded CPU, Dubois matrices, zero-copy bypass) |
+| [`vr180-anaglyph-preview`](vr180-anaglyph-preview/README.md) | **VR180 Anaglyph Preview** | `com.geoffmobile.vr180_anaglyph` | Real-time red/cyan & pure red/blue 3D glasses preview (8/16/32f, multi-threaded CPU, Dubois matrices, zero-copy bypass) |
 | [`vr180-stereo-placer`](vr180-stereo-placer/README.md) | **VR180 Stereo Placer** | `com.geoffmobile.vr180_stereo_placer` | Single-pass 3D overlay placer (text, titles, logos) for both SBS eyes from one track (`0.1`–`20.0 m`, yaw/pitch/roll/FOV/IPD/infinity) |
 
 `vr180-stereo-placer` also includes CLI helpers ([`stereo_offset_calc.py`](vr180-stereo-placer/tools/stereo_offset_calc.py), [`check_bitdepth.py`](vr180-stereo-placer/tools/check_bitdepth.py)) and workflow guides (manual dual-track method and 10-bit pipeline checklist).
