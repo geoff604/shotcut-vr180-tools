@@ -30,7 +30,7 @@ frei0r-linux:
 
 frei0r-win64:
 	mkdir -p $(FREI0R_DIR)
-	$(MINGW_CC) $(CFLAGS_BASE) -shared -DFREI0R_PLUGIN frei0r/vr180_stereo_place.c -o $(FREI0R_DIR)/vr180_stereo_place.dll -lm
+	$(MINGW_CC) $(CFLAGS_BASE) -shared -DFREI0R_PLUGIN frei0r/vr180_stereo_place.c -o $(FREI0R_DIR)/vr180_stereo_place.dll -lm -static-libgcc
 
 test:
 	python3 tests/verify_math.py

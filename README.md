@@ -134,4 +134,4 @@ Optional 8-bit `frei0r` fallbacks (with custom Shotcut Qt 6 QML panels) are incl
 
 ## License
 
-MIT License — see [`vr180-anaglyph-preview/LICENSE`](vr180-anaglyph-preview/LICENSE) and [`vr180-stereo-placer/LICENSE`](vr180-stereo-placer/LICENSE).
+MIT License — see [`LICENSE`](LICENSE) (also included in each plugin directory).

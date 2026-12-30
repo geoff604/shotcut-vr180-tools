@@ -18,7 +18,18 @@ if [ "${NO_BYTE:-0}" = "1" ]; then
     echo "Building strictly high-bit-depth plugin (-DVR180_NO_BYTE_DEPTH)"
 fi
 
-if command -v gcc >/dev/null 2>&1; then
+if [ "$(uname -s)" = "Darwin" ]; then
+    echo "Building macOS OFX binary..."
+    mkdir -p "$OUT_BUNDLE/Contents/MacOS"
+    # shellcheck disable=SC2086
+    clang -O3 -std=c11 -Wall -Wextra -dynamiclib -fPIC -fvisibility=hidden $EXTRA_CFLAGS \
+        -I"$OFX_HEADERS" \
+        "$SCRIPT_DIR/vr180_stereo_place_ofx.c" \
+        -o "$OUT_BUNDLE/Contents/MacOS/VR180StereoPlacer.ofx" \
+        -lm -lpthread
+    cp "$SCRIPT_DIR/Info.plist" "$OUT_BUNDLE/Contents/Info.plist"
+    echo "  -> $OUT_BUNDLE/Contents/MacOS/VR180StereoPlacer.ofx"
+elif command -v gcc >/dev/null 2>&1; then
     echo "Building Linux x86-64 OFX binary..."
     mkdir -p "$OUT_BUNDLE/Contents/Linux-x86-64"
     # shellcheck disable=SC2086

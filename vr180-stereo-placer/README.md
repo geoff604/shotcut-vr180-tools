@@ -1,6 +1,6 @@
 # VR180 Stereo Placer for Shotcut
 
-Place flat transparent text, logos, and graphics onto side-by-side (SBS) equirectangular VR180 video in **Shotcut** from a **single overlay track (`V2`)**—with true 3D viewing distance (meters), yaw, pitch, roll, horizontal FOV, IPD adjustment, and optical infinity lock.
+Place flat transparent text, logos, and graphics onto side-by-side (SBS) equirectangular VR180 video in **Shotcut** from a **single overlay track (`V2`)**—with true 3D viewing distance (`0.1`–`20.0 m`), yaw, pitch, roll, horizontal FOV, IPD adjustment, and optical infinity lock.
 
 This repository includes:
 

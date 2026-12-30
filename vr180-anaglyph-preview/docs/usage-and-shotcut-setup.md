@@ -11,7 +11,7 @@ Copy `build/VR180AnaglyphPreview.ofx.bundle` into your OS OpenFX directory:
 * **macOS:** `~/Library/OFX/Plugins/VR180AnaglyphPreview.ofx.bundle` (or `/Library/OFX/Plugins/`)
 
 ### frei0r Fallback (8-bit RGBA + Optional Native QML Panel)
-Copy `build/frei0r/vr180_anaglyph_preview.dll` (Windows) or `vr180_anaglyph_preview.so` (Linux/macOS) into your Shotcut/MLT frei0r plugin directory, and copy `frei0r/shotcut-extension/extensions/filters/vr180_anaglyph_preview/` into Shotcut's **Settings > App Data Directory** under `extensions/filters/`.
+Copy `build/frei0r/vr180_anaglyph_preview.dll` (Windows: `C:\Program Files\Shotcut\lib\frei0r-1\`) or `vr180_anaglyph_preview.so` (Linux/macOS: Shotcut's `lib/frei0r-1/`) into your Shotcut/MLT frei0r plugin directory, and copy `frei0r/shotcut-extension/extensions/filters/vr180_anaglyph_preview/` into Shotcut's **Settings > App Data Directory** under `extensions/filters/`.
 
 ## 2. Enable External OpenFX Plugins in Shotcut
 
