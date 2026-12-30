@@ -109,7 +109,7 @@ FREI0R_PUBLIC void f0r_get_param_info(f0r_param_info_t *info, int param_index) {
         case PARAM_DIST:
             info->name = "Distance";
             info->type = F0R_PARAM_DOUBLE;
-            info->explanation = "Virtual viewing distance (0.5 to 20.0 m)";
+            info->explanation = "Virtual viewing distance (0.1 to 20.0 m)";
             break;
         case PARAM_IPD:
             info->name = "IPD";
@@ -141,7 +141,7 @@ FREI0R_PUBLIC f0r_instance_t f0r_construct(unsigned int width, unsigned int heig
     inst->pitch_norm = 0.5;                   /* 0 deg */
     inst->roll_norm  = 0.5;                   /* 0 deg */
     inst->hfov_norm  = (90.0 - 10.0) / 140.0; /* 90 deg */
-    inst->dist_norm  = (3.0 - 0.5) / 19.5;    /* 3.0 m */
+    inst->dist_norm  = (3.0 - 0.1) / 19.9;    /* 3.0 m */
     inst->ipd_norm   = (63.0 - 50.0) / 25.0;  /* 63 mm */
     inst->infinity   = 0.0;
 
@@ -286,7 +286,7 @@ FREI0R_PUBLIC void f0r_update(f0r_instance_t instance, double time,
     const float hfov  = (float)((10.0 + inst->hfov_norm * 140.0)   * deg2rad);
 
     const int is_inf = (inst->infinity >= 0.5);
-    const float dist = is_inf ? 1.0f : (float)(0.5 + inst->dist_norm * 19.5);
+    const float dist = is_inf ? 1.0f : (float)(0.1 + inst->dist_norm * 19.9);
     const float ipd  = is_inf ? 0.0f : (float)((50.0 + inst->ipd_norm * 25.0) * 0.001);
 
     const float wp = 2.0f * dist * tanf(0.5f * hfov);

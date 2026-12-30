@@ -117,16 +117,6 @@ python3 tools/stereo_offset_calc.py --width 8192 --match 1800 5868
 python3 tools/check_bitdepth.py frame_no_text.png frame_with_text.png --box 100 100 300 300
 ```
 
-## Initializing Your Git Repo
-
-```bash
-unzip vr180-stereo-placer.zip
-cd vr180-stereo-placer
-git init -b main
-git add .
-git commit -m "Initial commit: VR180 Stereo Placer (OpenFX & frei0r)"
-```
-
 ## Documentation
 
 - [`docs/manual-shotcut-workflow.md`](docs/manual-shotcut-workflow.md) — Built-in dual-track filter guide and reference table

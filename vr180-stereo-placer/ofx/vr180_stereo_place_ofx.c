@@ -59,7 +59,7 @@ static inline void vr180_unlock(vr180_lock_t *l) { pthread_mutex_unlock(l); }
 #  define M_PI 3.14159265358979323846
 #endif
 
-#define PLUGIN_ID              "com.geoffpeters.vr180_stereo_placer"
+#define PLUGIN_ID              "com.geoff604.vr180_stereo_placer"
 #define VR180_TRIG_CACHE_SLOTS 8
 #define VR180_LOG_HISTORY      8
 
@@ -634,7 +634,7 @@ static OfxStatus on_describe_in_context(OfxImageEffectHandle effect, OfxProperty
     define_double_param(paramSet, "pitch",    "Pitch (deg)",          "Vertical angle (-90 to +90 deg)",        0.0,  -90.0,  90.0, 0.5, 1);
     define_double_param(paramSet, "roll",     "Roll (deg)",           "Tilt angle (-180 to +180 deg)",          0.0, -180.0, 180.0, 0.5, 1);
     define_double_param(paramSet, "hfov",     "Horizontal FOV (deg)", "Overlay angular width (10 to 150 deg)", 90.0,   10.0, 150.0, 1.0, 1);
-    define_double_param(paramSet, "distance", "Distance (m)",         "Virtual viewing distance (0.5 to 20 m)", 3.0,    0.5,  20.0, 0.1, 2);
+    define_double_param(paramSet, "distance", "Distance (m)",         "Virtual viewing distance (0.1 to 20 m)", 3.0,    0.1,  20.0, 0.05, 2);
     define_double_param(paramSet, "ipd",      "IPD (mm)",             "Interpupillary distance (50 to 75 mm)", 63.0,   50.0,  75.0, 0.5, 1);
 
     OfxPropertySetHandle infProps = NULL;
@@ -831,7 +831,7 @@ static OfxStatus on_render(OfxImageEffectHandle effect, OfxPropertySetHandle inA
     const float roll  = (float)(rollDeg  * deg2rad);
     const float hfov  = (float)(hfovDeg  * deg2rad);
 
-    const float dist = isInf ? 1.0f : (float)distM;
+    const float dist = isInf ? 1.0f : (float)((distM < 0.05) ? 0.05 : distM);
     const float ipd  = isInf ? 0.0f : (float)(ipdMm * 0.001);
 
     const float wp = 2.0f * dist * tanf(0.5f * hfov);

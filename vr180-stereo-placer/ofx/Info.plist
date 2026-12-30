@@ -7,7 +7,7 @@
     <key>CFBundleExecutable</key>
     <string>VR180StereoPlacer.ofx</string>
     <key>CFBundleIdentifier</key>
-    <string>com.geoffpeters.vr180_stereo_placer</string>
+    <string>com.geoff604.vr180_stereo_placer</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>

@@ -425,7 +425,7 @@ static void set_host_func(OfxHost *host) {
 static OfxPlugin gPlugin = {
     kOfxImageEffectPluginApi,
     1,
-    "com.geoffmobile.vr180anaglyph",
+    "com.geoff604.vr180anaglyph",
     1, 0,
     set_host_func,
     plugin_main

@@ -20,7 +20,7 @@ Item {
         pitchSlider.value = filter.getDouble('1') * 180.0 - 90.0
         rollSlider.value  = filter.getDouble('2') * 360.0 - 180.0
         hfovSlider.value  = 10.0 + filter.getDouble('3') * 140.0
-        distSlider.value  = 0.5 + filter.getDouble('4') * 19.5
+        distSlider.value  = 0.1 + filter.getDouble('4') * 19.9
         ipdSlider.value   = 50.0 + filter.getDouble('5') * 25.0
         infCheck.checked  = filter.getDouble('6') >= 0.5
         blockUpdate = false
@@ -31,7 +31,7 @@ Item {
         filter.set('1', 0.5)
         filter.set('2', 0.5)
         filter.set('3', (90.0 - 10.0) / 140.0)
-        filter.set('4', (3.0 - 0.5) / 19.5)
+        filter.set('4', (3.0 - 0.1) / 19.9)
         filter.set('5', (63.0 - 50.0) / 25.0)
         filter.set('6', 0.0)
         setControls()
@@ -125,14 +125,14 @@ Item {
         Shotcut.SliderSpinner {
             id: distSlider
             enabled: !infCheck.checked
-            minimumValue: 0.5
+            minimumValue: 0.1
             maximumValue: 20.0
-            stepSize: 0.1
+            stepSize: 0.05
             decimals: 2
             suffix: " m"
             Layout.fillWidth: true
             onValueChanged: {
-                if (!blockUpdate) filter.set('4', clamp01((value - 0.5) / 19.5))
+                if (!blockUpdate) filter.set('4', clamp01((value - 0.1) / 19.9))
             }
         }
 
