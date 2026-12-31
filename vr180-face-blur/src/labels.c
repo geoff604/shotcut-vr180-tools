@@ -183,8 +183,8 @@ void labels_parse(Labels *l, const char *text) {
             c = end + 1;
         }
         Mark m = {.id = (int)v[0], .t = (int)v[1], .lon = v[2] * 1e-4f, .lat = v[3] * 1e-4f, .h = v[4] * 1e-4f};
-        if (v[0] < 0 || v[0] > FB_MAX_LABEL || labs(v[1]) > TIME_LIMIT || labs(v[2]) > 1000000 || labs(v[3]) > 1000000 ||
-            v[4] < 1 || v[4] > 1000000) break;
+        if (v[0] < 0 || v[0] > FB_MAX_LABEL || v[1] < -TIME_LIMIT || v[1] > TIME_LIMIT ||
+            v[2] < -1000000 || v[2] > 1000000 || v[3] < -1000000 || v[3] > 1000000 || v[4] < 1 || v[4] > 1000000) break;
         for (int i = 0; i < LOOK_N * LOOK_N; ++i) {
             const char *p = c[i] ? strchr(kB64, c[i]) : NULL;
             if (!p) goto done;

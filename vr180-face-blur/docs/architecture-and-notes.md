@@ -8,6 +8,7 @@
 | `src/engine.c` | One frame from start to end: stereo pairing, tracking, recognition, decisions |
 | `src/detect.c` | Views for the detector, detection, patch matching |
 | `src/identity.c` | Recognition crops and the face memory text |
+| `src/labels.c` | Letters for things that cannot be recognized |
 | `src/render.c` | Blur and Setup view overlay |
 | `src/nn.c`, `src/kernels.*` | The two neural networks and their SIMD kernels |
 | `models/*.fbw` | Network weights, made by `tools/convert_models.py` and embedded by `src/models.S` |

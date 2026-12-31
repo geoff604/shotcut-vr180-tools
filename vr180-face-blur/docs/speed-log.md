@@ -12,8 +12,9 @@ public-domain faces in `tests/data`. Reference on the machine below, median / p9
 | 8192x4096 blur all | 38.1 / 43.1, 38.6 / 40.1, 39.7 / 41.4 | 35.1 / 38.2, 34.9 / 37.5, 34.4 / 36.4 | b000cbe9abe1 |
 | 8192x4096 keep one | 40.0 / 53.7, 41.3 / 57.3, 42.1 / 56.6 | 36.9 / 42.0, 36.9 / 42.8, 36.8 / 41.4 | cb7fa6ca31ba |
 
-The first run was on a cooler CPU. The engine reports six faces: the four real ones and two false detections in the
-synthetic background. Checksums belong to the default 150 frames and can differ on another CPU type or compiler, so compare versions on the same machine.
+The first run was on a cooler CPU. These versions report six faces: the four real ones and two false detections in the
+synthetic background. Later versions check new faces a second time and report only the four real ones, so their checksums
+differ from this table. Checksums belong to the default 150 frames and can differ on another CPU type or compiler, so compare versions on the same machine.
 
 The rest of this page describes the optimization of 2026-12-31, which used an earlier benchmark with other photos. Its
 times cannot be compared with the ones above.

@@ -79,7 +79,7 @@ Use one copy of the filter per track or clip. To use the same numbers on several
 ## Privacy
 
 - Everything runs on your computer. Nothing is sent anywhere.
-- **Face Memory is biometric data.** The project file (`.mlt`) stores a numeric fingerprint of each face seen in the Setup view. It is not written into the exported video. Reset **Face Memory** before you share a project file, unless you want the recipient to have it.
+- **Face Memory is biometric data.** The project file (`.mlt`) stores a numeric fingerprint of each face seen in the Setup view. For things with a [letter](#letters) it stores positions and tiny 8x8 grey thumbnails. None of this is written into the exported video. Reset **Face Memory** before you share a project file, unless you want the recipient to have it.
 - Blurring a face does not make a person anonymous. Voice, clothes, tattoos, name tags, reflections and the location can still identify them.
 - Do not publish the original next to the blurred version, and remember that thumbnails and proxies are made from the original.
 
