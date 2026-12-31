@@ -313,7 +313,7 @@ int fb_yunet_run(const FbYunet *n, const uint8_t *img, ptrdiff_t stride, int w, 
 
 /* ------------------------------------------------------------------ SFace */
 
-enum { SF_BLOCKS = 13 };
+enum { SF_BLOCKS = 13, SF_ROWS = 6 };     /* the first SF_ROWS blocks are streamed by rows */
 static const int kSfOut[SF_BLOCKS]    = {64, 128, 128, 256, 256, 512, 512, 512, 512, 512, 512, 1024, 1024};
 static const int kSfStride[SF_BLOCKS] = {1, 2, 1, 2, 1, 2, 1, 1, 1, 1, 1, 2, 1};
 
@@ -391,7 +391,7 @@ typedef struct SfLink {
 typedef struct SfStem { const FbSface *n; const uint8_t *rgb; float *rows[3]; int at[3]; } SfStem;
 
 size_t fb_sface_scratch(void) {
-    size_t f = 3 * (112 * 3 + 6 + 16) + 49 * 1024 + 1024 * 16 + 64;
+    size_t f = 3 * (112 * 3 + 6 + 16) + 2 * 14 * 14 * 512 + 1024 * 16 + 64;
     int s = 112, c = 32;
     for (int i = 0; i < SF_BLOCKS; ++i) {
         f += (size_t)4 * ((s + 2) * c + 16);
@@ -437,11 +437,11 @@ void fb_sface_run(const FbSface *n, const uint8_t *rgb, float out[FB_EMBED_DIM],
     const FbKernels *K = fb_kernels();
     Arena a = {scratch};
     SfStem stem = {n, rgb, {0}, {-9, -9, -9}};
-    SfLink l[SF_BLOCKS];
+    SfLink l[SF_ROWS];
     int s = 112, c = 32;
     float *panel = take(&a, 1024 * 16);
     for (int i = 0; i < 3; ++i) stem.rows[i] = take(&a, 112 * 3 + 6);
-    for (int i = 0; i < SF_BLOCKS; ++i) {
+    for (int i = 0; i < SF_ROWS; ++i) {
         l[i] = (SfLink){&n->dw[i], &n->pw[i], s, kSfStride[i], 0, i ? &l[i - 1] : NULL, {0}, NULL, panel};
         for (int k = 0; k < 3; ++k) {               /* zero: borders, and the row above the map */
             l[i].ring[k] = take(&a, (size_t)(s + 2) * c);
@@ -451,8 +451,30 @@ void fb_sface_run(const FbSface *n, const uint8_t *rgb, float out[FB_EMBED_DIM],
         s /= kSfStride[i];
         c = kSfOut[i];
     }
-    float *feat = take(&a, 49 * 1024);
-    for (int y = 0; y < 7; ++y) sf_row(K, &l[SF_BLOCKS - 1], &stem, y, feat + y * 7 * 1024);
+    float *feat = take(&a, 14 * 14 * 512), *tmp = take(&a, 14 * 14 * 512);
+    for (int y = 0; y < s; ++y) sf_row(K, &l[SF_ROWS - 1], &stem, y, feat + y * s * c);
+    /* The small, deep maps are done whole, so each weight panel is expanded only once. */
+    float *ring[3];
+    for (int i = 0; i < 3; ++i) ring[i] = take(&a, 16 * 1024);
+    for (int i = SF_ROWS; i < SF_BLOCKS; ++i) {
+        const int st = kSfStride[i], os = s / st, oc = kSfOut[i];
+        const size_t rs = (size_t)s * c;
+        for (int k = 0; k < 3; ++k) memset(ring[k], 0, sizeof(float) * (rs + 2 * c));
+        for (int y = 0, have = 0; y < os; ++y) {
+            const int last = y * st + 1;
+            const float *r[3];
+            for (; have <= last; ++have) {
+                float *d = ring[have % 3] + c;
+                if (have < s) memcpy(d, feat + have * rs, rs * sizeof(float)); else memset(d, 0, rs * sizeof(float));
+            }
+            for (int k = 0; k < 3; ++k) r[k] = ring[(last - 2 + k + 3) % 3];
+            K->depthwise(r, os, c, st, n->dw[i].w, n->dw[i].b, n->dw[i].slope, 1, tmp + (size_t)y * os * c);
+        }
+        K->pointwise_q8(tmp, os * os, c, oc, n->pw[i].q, n->pw[i].scale, n->pw[i].b, feat, panel);
+        K->activate(feat, os * os, oc, n->pw[i].slope);
+        s = os;
+        c = oc;
+    }
     K->pointwise_q8(feat, 1, 50176, 128, n->fc.q, n->fc.scale, n->fc.b, out, panel);
     float norm = 0.0f;
     for (int i = 0; i < FB_EMBED_DIM; ++i) norm += out[i] * out[i];

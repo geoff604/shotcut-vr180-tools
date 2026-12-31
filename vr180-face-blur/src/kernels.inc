@@ -49,15 +49,25 @@ INL void pw_block(const float *in, int m, int ic, int oc, const float *w, const 
         for (int v = 0; v < NV; ++v) STORE(out + k * oc + v * VW, a[k][v]);
 }
 
+/* Up to FB_MR pixels at once: leftover pixels one by one would wait for each addition. */
+INL void pw_run(const float *in, int m, int ic, int oc, const float *w, const float *b, float *out) {
+    switch (m) {
+#if FB_MR > 2
+    case 6: pw_block(in, 6, ic, oc, w, b, out); break;
+    case 5: pw_block(in, 5, ic, oc, w, b, out); break;
+    case 4: pw_block(in, 4, ic, oc, w, b, out); break;
+    case 3: pw_block(in, 3, ic, oc, w, b, out); break;
+#endif
+    case 2: pw_block(in, 2, ic, oc, w, b, out); break;
+    default: pw_block(in, 1, ic, oc, w, b, out);
+    }
+}
+
 static void k_pointwise(const float *in, int n, int ic, int oc, const float *w,
                         const float *bias, float *out) {
-    int x = 0;
-    for (; x + FB_MR <= n; x += FB_MR)
+    for (int x = 0; x < n; x += FB_MR)
         for (int p = 0; p < oc; p += 16)
-            pw_block(in + x * ic, FB_MR, ic, oc, w + p * ic, bias + p, out + x * oc + p);
-    for (; x < n; ++x)
-        for (int p = 0; p < oc; p += 16)
-            pw_block(in + x * ic, 1, ic, oc, w + p * ic, bias + p, out + x * oc + p);
+            pw_run(in + x * ic, n - x < FB_MR ? n - x : FB_MR, ic, oc, w + p * ic, bias + p, out + x * oc + p);
 }
 
 /* Expands one cache-sized panel at a time: large int8 layers stay out of main memory's way. */
@@ -71,9 +81,8 @@ static void k_pointwise_q8(const float *in, int n, int ic, int oc, const int8_t 
             const int8_t *q = w + (size_t)p * ic + (size_t)i0 * 16;
             for (int i = 0; i < m * 16; ++i) tmp[i] = q[i];
             if (ic <= RUN) {
-                int x = 0;
-                for (; x + FB_MR <= n; x += FB_MR) pw_block(in + x * ic, FB_MR, ic, oc, tmp, zero, out + x * oc + p);
-                for (; x < n; ++x) pw_block(in + x * ic, 1, ic, oc, tmp, zero, out + x * oc + p);
+                for (int x = 0; x < n; x += FB_MR)
+                    pw_run(in + x * ic, n - x < FB_MR ? n - x : FB_MR, ic, oc, tmp, zero, out + x * oc + p);
             } else {                        /* fully connected layer: accumulate, one pixel */
                 pw_block(in + i0, 1, m, oc, tmp, i0 ? out + p : zero, out + p);
             }

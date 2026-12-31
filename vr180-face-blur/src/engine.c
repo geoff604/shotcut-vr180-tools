@@ -78,14 +78,16 @@ static FbYunet *g_yunet;
 static FbSface *g_sface;
 static int g_lock;
 
-static void lock_models(void) {
-    while (__atomic_exchange_n(&g_lock, 1, __ATOMIC_ACQUIRE)) {
+void fb_yield(void) {
 #if defined(_WIN32)
-        Sleep(0);
+    Sleep(0);
 #else
-        sched_yield();
+    sched_yield();
 #endif
-    }
+}
+
+static void lock_models(void) {
+    while (__atomic_exchange_n(&g_lock, 1, __ATOMIC_ACQUIRE)) fb_yield();
 }
 static void unlock_models(void) { __atomic_store_n(&g_lock, 0, __ATOMIC_RELEASE); }
 
@@ -114,7 +116,7 @@ void fb_models_release(void) {
     unlock_models();
 }
 
-static double now_ms(void) {
+double fb_now_ms(void) {
 #if defined(_WIN32)
     LARGE_INTEGER a, f;
     QueryPerformanceCounter(&a);
@@ -582,7 +584,7 @@ int fb_engine_render(FbEngine *e, const FbImage *src, const FbImage *dst, double
     FbImage aliased = *src;
     void *tmp = NULL;
     int rc = -1;
-    double t0 = now_ms(), t1;
+    double t0 = fb_now_ms(), t1;
 
     Geom g;
     geom_init(&g, src->w, src->h, clampi(p->layout, 0, FB_LAYOUT_COUNT - 1));
@@ -612,20 +614,18 @@ int fb_engine_render(FbEngine *e, const FbImage *src, const FbImage *dst, double
 
     const FbYunet *net = yunet();
     if (!net) return -1;
-    if (detector_prepare(e->det, &g, src, dst, clampi(p->detail, 0, FB_DETAIL_COUNT - 1), th)) return -1;
-    t1 = now_ms(); e->stats.prepare_ms = t1 - t0; t0 = t1;
-
-    if (detector_run(e->det, net, th, late_task, e, e->nlate)) return -1;
-    t1 = now_ms(); e->stats.detect_ms = t1 - t0; t0 = t1;
+    if (detector_run(e->det, &g, src, dst, clampi(p->detail, 0, FB_DETAIL_COUNT - 1), net, th, late_task, e, e->nlate, &t1)) return -1;
+    e->stats.prepare_ms = t1 - t0; t0 = t1;     /* overlaps with detection and copying, which make up the rest */
+    t1 = fb_now_ms(); e->stats.detect_ms = t1 - t0; t0 = t1;
 
     pair_eyes(e);
     if (g.eyes == 2) th->run(th, stereo_task, e, e->nfaces);
     check_cut(e, t, src);
     update_tracks(e, t, p);
-    t1 = now_ms(); e->stats.track_ms = t1 - t0; t0 = t1;
+    t1 = fb_now_ms(); e->stats.track_ms = t1 - t0; t0 = t1;
 
     identify(e, t, p, th);
-    t1 = now_ms(); e->stats.identify_ms = t1 - t0; t0 = t1;
+    t1 = fb_now_ms(); e->stats.identify_ms = t1 - t0; t0 = t1;
 
     /* Decide what to blur. */
     BlurFace *bf = calloc((size_t)MAX_TRACKS + 1, sizeof *bf);
@@ -715,7 +715,7 @@ int fb_engine_render(FbEngine *e, const FbImage *src, const FbImage *dst, double
         if (p->view == FB_VIEW_NUMBERS_NO_BLUR)
             draw_label(&g, dst, 0.0f, -0.28f * span_y, 0.03f, 1.6f * min_size, "SETUP VIEW - BLUR IS OFF", amber);
     }
-    e->stats.render_ms = now_ms() - t0;
+    e->stats.render_ms = fb_now_ms() - t0;
     e->stats.faces = e->ninfo;
     rc = 0;
 done:

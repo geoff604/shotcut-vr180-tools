@@ -28,7 +28,7 @@ typedef struct View {
     int mapcap;
 } View;
 
-typedef struct Tile { const View *v; int x, y, w, h, n; float max_size; FbDet det[MAX_RAW]; } Tile;
+typedef struct Tile { const View *v; int x, y, w, h, n, need; float max_size; FbDet det[MAX_RAW]; } Tile;
 
 struct Detector {
     Geom g;
@@ -43,11 +43,17 @@ struct Detector {
     size_t scratch_size[64];
     EyeFace face[2][FB_MAX_FACES];
     int nface[2];
-    const FbImage *src, *dst;       /* valid during detector_prepare */
+    const FbImage *src, *dst;       /* valid during detector_run */
     const FbYunet *net;
     FbTask extra;                   /* other work sharing the detection threads */
     void *extra_arg;
     int nextra, failed;
+    struct {                        /* job list of the current frame, see detect_worker */
+        int lock, extra, copy, band, tiles, ncopy, nband, copying;
+        char taken[MAX_TILES];
+        double sampled;             /* when the last view was ready */
+        int bands_left;
+    } job;
 };
 
 void geom_init(Geom *g, int w, int h, int layout) {
@@ -95,6 +101,35 @@ static inline void add_px(const FbImage *im, int x, int y, float *acc) {
     }
 }
 
+#if defined(__x86_64__)
+static inline int load4(const uint8_t *p) { int v; memcpy(&v, p, 4); return v; }
+
+/* (a + b + c + d + 2) / 4 of 8-bit pixels at the given byte offsets, for a multiple of four output
+ * pixels. Reads and writes one byte more than a 3-byte pixel, so the caller leaves the last ones. */
+static int average_u8(const uint8_t *p, const uint8_t *q, const int *xt, int nc, int n, uint8_t *o) {
+    const __m128i zero = _mm_setzero_si128(), two = _mm_set1_epi16(2);
+    int x = 0;
+    for (; x + 4 <= n; x += 4, xt += 8, o += 12) {
+        const int i0 = xt[0] * nc, j0 = xt[1] * nc, i1 = xt[2] * nc, j1 = xt[3] * nc;
+        const int i2 = xt[4] * nc, j2 = xt[5] * nc, i3 = xt[6] * nc, j3 = xt[7] * nc;
+        __m128i lo = two, hi = two, v;
+        v = _mm_setr_epi32(load4(p + i0), load4(p + i1), load4(p + i2), load4(p + i3));
+        lo = _mm_add_epi16(lo, _mm_unpacklo_epi8(v, zero)); hi = _mm_add_epi16(hi, _mm_unpackhi_epi8(v, zero));
+        v = _mm_setr_epi32(load4(p + j0), load4(p + j1), load4(p + j2), load4(p + j3));
+        lo = _mm_add_epi16(lo, _mm_unpacklo_epi8(v, zero)); hi = _mm_add_epi16(hi, _mm_unpackhi_epi8(v, zero));
+        v = _mm_setr_epi32(load4(q + i0), load4(q + i1), load4(q + i2), load4(q + i3));
+        lo = _mm_add_epi16(lo, _mm_unpacklo_epi8(v, zero)); hi = _mm_add_epi16(hi, _mm_unpackhi_epi8(v, zero));
+        v = _mm_setr_epi32(load4(q + j0), load4(q + j1), load4(q + j2), load4(q + j3));
+        lo = _mm_add_epi16(lo, _mm_unpacklo_epi8(v, zero)); hi = _mm_add_epi16(hi, _mm_unpackhi_epi8(v, zero));
+        v = _mm_packus_epi16(_mm_srli_epi16(lo, 2), _mm_srli_epi16(hi, 2));
+        uint8_t t[16];
+        _mm_storeu_si128((__m128i *)t, v);
+        memcpy(o, t, 4); memcpy(o + 3, t + 4, 4); memcpy(o + 6, t + 8, 4); memcpy(o + 9, t + 12, 4);
+    }
+    return x;
+}
+#endif
+
 /* One main-view row: average of four source pixels per output pixel. */
 static void main_row(const Detector *d, const View *v, int y) {
     const Geom *g = &d->g;
@@ -108,7 +143,14 @@ static void main_row(const Detector *d, const View *v, int y) {
     const int *xt = d->xt;
     if (im->depth == 8) {
         const uint8_t *p = (const uint8_t *)a + x0 * nc, *q = (const uint8_t *)b + x0 * nc;
-        for (int x = 0; x < v->w; ++x, o += 3) {
+        int x = 0;
+#if defined(__x86_64__)
+        int n = v->w - 1;
+        while (n > 0 && xt[2 * n - 1] + 1 >= g->w) --n;
+        x = average_u8(p, q, xt, nc, n, o);
+        o += 3 * x;
+#endif
+        for (; x < v->w; ++x, o += 3) {
             const int i = xt[2 * x] * nc, j = xt[2 * x + 1] * nc;
             o[0] = (uint8_t)((p[i] + p[j] + q[i] + q[j] + 2) >> 2);
             o[1] = (uint8_t)((p[i + 1] + p[j + 1] + q[i + 1] + q[j + 1] + 2) >> 2);
@@ -139,9 +181,15 @@ static void polar_row(const Detector *d, const View *v, int y) {
     const int f = (int)(0.25f * v->k / d->g.ky);
     for (int x = 0; x < v->w; ++x, m += 2, o += 3) {
         if (m[0] < 0) { o[0] = o[1] = o[2] = 0; continue; }
-        float s[3] = {2.0f, 2.0f, 2.0f};
         int xa = x0 + (m[0] > f ? m[0] - f : 0), xb = x0 + (m[0] + f < w ? m[0] + f : w - 1);
         int ya = m[1] > f ? m[1] - f : 0, yb = m[1] + f < h ? m[1] + f : h - 1;
+        if (im->depth == 8) {
+            const uint8_t *p = (const uint8_t *)im->base + ya * im->stride, *q = (const uint8_t *)im->base + yb * im->stride;
+            const ptrdiff_t i = (ptrdiff_t)xa * im->ncomp, j = (ptrdiff_t)xb * im->ncomp;
+            for (int c = 0; c < 3; ++c) o[c] = (uint8_t)((p[i + c] + p[j + c] + q[i + c] + q[j + c] + 2) >> 2);
+            continue;
+        }
+        float s[3] = {2.0f, 2.0f, 2.0f};
         add_px(im, xa, ya, s); add_px(im, xb, ya, s);
         add_px(im, xa, yb, s); add_px(im, xb, yb, s);
         for (int c = 0; c < 3; ++c) o[c] = (uint8_t)(s[c] * 0.25f);
@@ -308,7 +356,10 @@ static int configure(Detector *d, const Geom *g, int detail) {
     return 0;
 }
 
-enum { BAND = 16 };
+#ifndef COPIERS
+#define COPIERS 2
+#endif
+enum { BAND = 16, COPY_ROWS = 32 };
 
 static void copy_rows(const Detector *d, int y0, int y1) {
     const size_t n = (size_t)d->src->w * d->src->ncomp * (d->src->depth / 8);
@@ -319,19 +370,9 @@ static void copy_rows(const Detector *d, int y0, int y1) {
 #endif
 }
 
-/* Source row at the top edge of a main view row. */
-static int band_start(const Detector *d, int row) {
-    const View *v = &d->main[0];
-    return clampi((int)lrintf(geom_y(&d->g, (0.5f * v->h - row) * v->k) + 0.5f), 0, d->g.h);
-}
-
-/* Copying and sampling share one pass, so large frames are read from memory only once. */
-static void prepare_task(void *arg, int i, int thread) {
-    (void)thread;
-    Detector *d = arg;
-    const int mh = d->main[0].h, nb = mh / BAND;
+static void sample_band(const Detector *d, int i) {
+    const int nb = d->main[0].h / BAND;
     if (i < nb) {
-        if (d->dst) copy_rows(d, band_start(d, i * BAND), band_start(d, (i + 1) * BAND));
         for (int e = 0; e < d->g.eyes; ++e) {
             for (int y = i * BAND; y < (i + 1) * BAND; ++y) main_row(d, &d->main[e], y);
             if (d->has_coarse)
@@ -349,25 +390,21 @@ static void prepare_task(void *arg, int i, int thread) {
         }
         i -= n;
     }
-    /* rows above and below the main view */
-    const int top = band_start(d, 0), nt = (top + BAND - 1) / BAND;
-    if (i < nt) copy_rows(d, i * BAND, clampi((i + 1) * BAND, 0, top));
-    else {
-        const int y = band_start(d, mh) + (i - nt) * BAND;
-        copy_rows(d, y, clampi(y + BAND, 0, d->g.h));
-    }
 }
 
-int detector_prepare(Detector *d, const Geom *g, const FbImage *src, const FbImage *dst,
-                     int detail, FbThreads *th) {
-    if (configure(d, g, detail)) return -1;
-    d->src = src;
-    d->dst = dst->base != src->base ? dst : NULL;
-    int n = d->main[0].h / BAND;
-    for (int k = 0; k < d->npolar; ++k) n += d->polar[k].h / BAND;
-    if (d->dst) n += (band_start(d, 0) + BAND - 1) / BAND + (g->h - band_start(d, d->main[0].h) + BAND - 1) / BAND;
-    th->run(th, prepare_task, d, n);
-    d->src = d->dst = NULL;
+/* Does tile t show pixels made by sample_band(i)? */
+static int uses_band(const Detector *d, const Tile *t, int i) {
+    const int nb = d->main[0].h / BAND;
+    if (i < nb) {
+        if (t->v == &d->coarse[0] || t->v == &d->coarse[1]) return 1;
+        return (t->v == &d->main[0] || t->v == &d->main[1]) && i * BAND < t->y + t->h && (i + 1) * BAND > t->y;
+    }
+    i -= nb;
+    for (int k = 0; k < d->npolar; ++k) {
+        const int n = d->polar[k].h / BAND;
+        if (i < n) return t->v == &d->polar[k];
+        i -= n;
+    }
     return 0;
 }
 
@@ -382,11 +419,7 @@ static void view_to_sphere(const Geom *g, const View *v, float x, float y, float
     *lon = atan2f(dx, dz * ct - dy * st);
 }
 
-static void detect_task(void *arg, int i, int thread) {
-    Detector *d = arg;
-    if (i < d->nextra) { d->extra(d->extra_arg, i, thread); return; }
-    i -= d->nextra;
-    Tile *t = &d->tiles[i];
+static void detect_tile(Detector *d, Tile *t, int thread) {
     size_t need = fb_yunet_scratch(t->w, t->h);
     t->n = 0;
     if (need > d->scratch_size[thread]) {
@@ -397,6 +430,62 @@ static void detect_task(void *arg, int i, int thread) {
     }
     t->n = fb_yunet_run(d->net, t->v->img + ((size_t)t->y * t->v->w + t->x) * 3, (ptrdiff_t)t->v->w * 3,
                         t->w, t->h, FB_LOW_SCORE, t->det, MAX_RAW, d->scratch[thread]);
+}
+
+static void relax(void) {
+#if defined(__x86_64__)
+    _mm_pause();
+#endif
+}
+
+static void lock_jobs(Detector *d) {
+    for (int n = 0; __atomic_exchange_n(&d->job.lock, 1, __ATOMIC_ACQUIRE); ++n)
+        if (n < 64) relax(); else fb_yield();
+}
+static void unlock_jobs(Detector *d) { __atomic_store_n(&d->job.lock, 0, __ATOMIC_RELEASE); }
+
+/* Every thread takes jobs from one list until none are left. Copying the frame is limited
+ * by memory speed and detection by arithmetic, so they run side by side: a few threads
+ * copy while the others work. Order: recognition (long), copying up to COPIERS threads,
+ * tiles whose pixels are ready, sampling, and the rest of the copying. */
+static void detect_worker(void *arg, int index, int thread) {
+    (void)index;
+    Detector *d = arg;
+    enum { NONE, EXTRA, COPY, TILES, SAMPLE, WAIT };
+    int kind = NONE, i = 0;
+    for (int idle = 0;;) {
+        lock_jobs(d);
+        if (kind == COPY) --d->job.copying;
+        if (kind == SAMPLE) {
+            for (int k = 0; k < d->ntiles; ++k) d->tiles[k].need -= uses_band(d, &d->tiles[k], i);
+            if (--d->job.bands_left == 0) d->job.sampled = fb_now_ms();
+        }
+        kind = NONE;
+        if (d->job.extra < d->nextra) { kind = EXTRA; i = d->job.extra++; }
+        else if (d->job.copy < d->job.ncopy && d->job.copying < COPIERS) kind = COPY;
+        else {
+            if (d->job.tiles < d->ntiles) {
+                kind = WAIT;
+                for (int k = 0; k < d->ntiles && kind == WAIT; ++k)
+                    if (!d->job.taken[k] && d->tiles[k].need == 0) { kind = TILES; i = k; }
+            }
+            if (kind == TILES) { d->job.taken[i] = 1; ++d->job.tiles; }
+            else if (d->job.band < d->job.nband) { kind = SAMPLE; i = d->job.band++; }
+            else if (d->job.copy < d->job.ncopy) kind = COPY;
+        }
+        if (kind == COPY) { i = d->job.copy++; ++d->job.copying; }
+        unlock_jobs(d);
+        if (kind == NONE) return;
+        if (kind == WAIT) {         /* the last bands are being sampled by other threads */
+            if (++idle < 200) relax(); else fb_yield();
+            continue;
+        }
+        idle = 0;
+        if (kind == EXTRA)       d->extra(d->extra_arg, i, thread);
+        else if (kind == COPY)   copy_rows(d, i * COPY_ROWS, clampi((i + 1) * COPY_ROWS, 0, d->g.h));
+        else if (kind == SAMPLE) sample_band(d, i);
+        else                     detect_tile(d, &d->tiles[i], thread);
+    }
 }
 
 static int by_score(const void *a, const void *b) {
@@ -415,14 +504,29 @@ static int overlaps(const Geom *g, const EyeFace *a, const EyeFace *b) {
     return in > 0.35f * (aa + ab - in) || in > 0.7f * fminf(aa, ab);
 }
 
-int detector_run(Detector *d, const FbYunet *net, FbThreads *th, FbTask extra, void *arg, int nextra) {
+int detector_run(Detector *d, const Geom *geom, const FbImage *src, const FbImage *dst, int detail, const FbYunet *net,
+                 FbThreads *th, FbTask extra, void *arg, int nextra, double *sampled) {
+    if (configure(d, geom, detail)) return -1;
     const Geom *g = &d->g;
+    d->src = src;
+    d->dst = dst->base != src->base ? dst : NULL;
     d->net = net;
     d->failed = 0;
     d->extra = extra;
     d->extra_arg = arg;
     d->nextra = nextra;
-    th->run(th, detect_task, d, d->ntiles + nextra);
+    memset(&d->job, 0, sizeof d->job);
+    d->job.ncopy = d->dst ? (g->h + COPY_ROWS - 1) / COPY_ROWS : 0;
+    d->job.nband = d->main[0].h / BAND;
+    for (int k = 0; k < d->npolar; ++k) d->job.nband += d->polar[k].h / BAND;
+    d->job.bands_left = d->job.nband;
+    for (int k = 0; k < d->ntiles; ++k) {
+        d->tiles[k].need = 0;
+        for (int i = 0; i < d->job.nband; ++i) d->tiles[k].need += uses_band(d, &d->tiles[k], i);
+    }
+    th->run(th, detect_worker, d, th->max_threads);
+    d->src = d->dst = NULL;
+    *sampled = d->job.sampled;
     if (d->failed) return -1;
     enum { CAND = 4096 };
     static const float kEdge = 2.0f;

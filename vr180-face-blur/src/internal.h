@@ -32,6 +32,9 @@ static inline float geom_y(const Geom *g, float lat) { return 0.5f * g->h - lat 
 void to_local(const Geom *g, float lon0, float lat0, float lon, float lat, float *u, float *v);
 void from_local(const Geom *g, float lon0, float lat0, float u, float v, float *lon, float *lat);
 
+double fb_now_ms(void);
+void   fb_yield(void);              /* gives the rest of the time slice to another thread */
+
 /* ---- detection --------------------------------------------------------- */
 typedef struct EyeFace {            /* one detection in one eye */
     float lon, lat, w, h, roll, score;
@@ -52,11 +55,10 @@ static inline float eye_lon(const Geom *g, float lon, float disp, int eye) {
 typedef struct Detector Detector;
 Detector *detector_create(void);
 void detector_free(Detector *d);
-/* Copies src to dst (when different) and prepares the reduced detection views. */
-int  detector_prepare(Detector *d, const Geom *g, const FbImage *src, const FbImage *dst,
-                      int detail, FbThreads *th);
-/* extra(arg, i, thread) for i in [0, nextra) runs alongside the detection tiles. */
-int  detector_run(Detector *d, const FbYunet *net, FbThreads *th, FbTask extra, void *arg, int nextra);
+/* Copies src to dst (when different), makes the reduced views and detects the faces.
+ * extra(arg, i, thread) for i in [0, nextra) runs alongside. sampled: when the views were ready. */
+int  detector_run(Detector *d, const Geom *g, const FbImage *src, const FbImage *dst, int detail, const FbYunet *net,
+                  FbThreads *th, FbTask extra, void *arg, int nextra, double *sampled);
 int  detector_faces(const Detector *d, int eye, const EyeFace **out);
 /* Brightness patch around a face, zero mean and unit norm. Returns 0 if it has no texture. */
 #define PATCH_N 16
