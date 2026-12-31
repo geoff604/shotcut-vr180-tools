@@ -1,6 +1,24 @@
 # Speed log
 
-## Benchmark command (fixed on 2026-12-31, before any code change)
+## Benchmark for future measurements
+
+`python tests/benchmark.py`, after building the test library as described in the [README](../README.md#speed). It uses the
+public-domain faces in `tests/data`. Reference on the machine below, median / p95 in ms, three alternated runs:
+
+| Case | 010e683 | 90d68c8 | Output checksum (both) |
+|---|---|---|---|
+| 4096x2048 blur all | 20.9 / 21.2, 24.5 / 26.0, 25.4 / 28.2 | 20.8 / 22.0, 22.6 / 24.6, 22.2 / 24.6 | 1bbb0f1fe4cd |
+| 4096x2048 keep one | 21.8 / 34.6, 25.2 / 42.4, 25.6 / 42.5 | 21.9 / 30.7, 23.6 / 34.0, 22.9 / 31.5 | d27320b87986 |
+| 8192x4096 blur all | 38.1 / 43.1, 38.6 / 40.1, 39.7 / 41.4 | 35.1 / 38.2, 34.9 / 37.5, 34.4 / 36.4 | b000cbe9abe1 |
+| 8192x4096 keep one | 40.0 / 53.7, 41.3 / 57.3, 42.1 / 56.6 | 36.9 / 42.0, 36.9 / 42.8, 36.8 / 41.4 | cb7fa6ca31ba |
+
+The first run was on a cooler CPU. The engine reports six faces: the four real ones and two false detections in the
+synthetic background. Checksums can differ on another CPU type or compiler, so compare versions on the same machine.
+
+The rest of this page describes the optimization of 2026-12-31, which used an earlier benchmark with other photos. Its
+times cannot be compared with the ones above.
+
+## Earlier benchmark command (fixed on 2026-12-31, before any code change)
 
 Build, from `vr180-face-blur` in Git Bash:
 
@@ -16,7 +34,7 @@ for w in 2048 4096; do $S/venv/Scripts/python $S/perf.py $w 150; done
 ```
 
 `perf.py` sha256 `95100d1f…bf19ba89`, frames `perf2048.npy` `e1b3bc05…e79a97d` and `perf4096.npy` `2d32844d…02e1a129`.
-It is not in the repository because its frames are made from LFW photos.
+It is not in the repository because its frames are made from photos of the LFW (Labeled Faces in the Wild) research data set.
 
 It renders one still frame with four faces 150 times. A cache for unchanged frames would therefore look
 extremely fast here and do nothing for real video, so such a cache does not count as a speedup.

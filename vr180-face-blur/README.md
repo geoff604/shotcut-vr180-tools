@@ -6,7 +6,7 @@ You choose who stays visible: for example, keep your own face and blur everybody
 - **Blur everyone except the people you list**, or blur only the people you list. Faces are recognized, so somebody who leaves and comes back, or appears after a cut, keeps the same number.
 - **Made for VR180.** Faces are found all over the 180° view, including near the edges, top and bottom. Both eyes get the same blur patch at the depth of the face, so it does not shimmer or float in the headset.
 - **Cannot be undone.** The face is reduced to a few soft patches of colour, wider than any facial feature, even at the lowest strength.
-- **Fast.** Multi-threaded CPU code with AVX2, no GPU and no extra downloads: about 30 ms per 8192×4096 frame and 20 ms per 4096×2048 frame on a 16-thread desktop PC.
+- **Fast.** Multi-threaded CPU code with AVX2, no GPU and no extra downloads: about 35 ms per 8192×4096 frame and 22 ms per 4096×2048 frame on a 16-thread desktop PC (blurring everyone, see [Speed](#speed)).
 - **8-bit, 16-bit and float**, so it works in 10-bit projects.
 
 ## Quick start
@@ -93,5 +93,15 @@ python tests/test_engine.py
 ```
 
 On Linux: `make test`. Set the environment variable `VR180_FACE_BLUR_LOG=1` to print the time spent on every frame.
+
+### Speed
+
+After building the test library as above (`make test` on Linux):
+
+```bash
+python tests/benchmark.py
+```
+
+It takes about half a minute and prints the time per frame at 4K and 8K, plus a checksum of the output to check that a faster version still produces the same picture. Close other programs, and run it at least three times for each version. Earlier results: [speed log](docs/speed-log.md).
 
 [How it works](docs/architecture-and-notes.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · License: [MIT](LICENSE); the included face models are MIT (YuNet) and Apache 2.0 (SFace).
