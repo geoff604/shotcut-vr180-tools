@@ -40,6 +40,8 @@ Recognition itself was measured on LFW as well: at the default strictness, 98% o
 - **Render safety is `kOfxImageEffectRenderUnsafe` on purpose.** For a thread-safe plugin MLT makes a new instance for each frame, which would lose the tracks. As an unsafe plugin it gets one lasting instance and one frame at a time, and the plugin itself uses all cores through the OpenFX multithread suite.
 - MLT returns the current frame for any requested time, so the plugin cannot look ahead.
 - The face memory is a string parameter written with `paramSetValue`; MLT saves it in the project. It only uses letters, digits, `.`, `_` and `-`, because MLT reads `=` and `;` as keyframes.
+- **A filter that was just added in Shotcut is a damaged copy.** Shotcut makes the filter twice and copies all properties from the first to the second (`Properties::inherit`). That also copies MLT's internal effect object, but without its data pointers: the plugin's instance data is gone and the list MLT uses to pass settings on is empty. Before this was handled, rendering failed and MLT showed the unblurred picture. Now the first render makes new instance data (`detached`), so faces are blurred, but only with the settings copied along (normally the defaults), and a notice on the picture says to save and reopen the project. Filters loaded from a project file are fine, and so are exports, which load one.
+- MLT shows the source picture when a render fails, so every failure must blank the output.
 - MLT stores choice parameters by label. Changing a label breaks saved projects.
 - If a frame cannot be processed, the plugin writes black instead of passing the unblurred picture through.
 

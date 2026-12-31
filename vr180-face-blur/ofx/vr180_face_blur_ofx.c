@@ -82,6 +82,7 @@ typedef struct Instance {
     OfxImageClipHandle src, dst;
     OfxParamHandle p[P_COUNT];
     FbEngine *engine;
+    int detached;                   /* a copy made by the host, which does not receive the user's settings */
     char *memory_seen;              /* last text read from or written to the memory parameter */
 } Instance;
 
@@ -283,14 +284,17 @@ static OfxStatus action_render(OfxImageEffectHandle effect, OfxPropertySetHandle
     OfxTime t = 0.0;
     FbImage src, dst;
     OfxStatus rc = kOfxStatErrImageFormat;
-    if (!d) return kOfxStatFailed;
-    gProp->propGetDouble(in, kOfxPropTime, 0, &t);
-    if (gEffect->clipGetImage(d->src, t, NULL, &si) != kOfxStatOK || !si) return kOfxStatFailed;
-    if (gEffect->clipGetImage(d->dst, t, NULL, &di) != kOfxStatOK || !di) {
-        gEffect->clipReleaseImage(si);
-        return kOfxStatFailed;
+    if (!d) {
+        /* When a filter is added in Shotcut, MLT copies the effect without its instance data (see
+         * docs/architecture-and-notes.md). The host shows the unblurred picture if we give up here. */
+        if (action_create(effect) != kOfxStatOK || !(d = get_instance(effect))) return kOfxStatFailed;
+        d->detached = 1;
     }
-    if (!get_image(si, &src) && !get_image(di, &dst)) {
+    gProp->propGetDouble(in, kOfxPropTime, 0, &t);
+    if (gEffect->clipGetImage(d->src, t, NULL, &si) != kOfxStatOK) si = NULL;
+    if (gEffect->clipGetImage(d->dst, t, NULL, &di) != kOfxStatOK) di = NULL;
+    const int have_dst = di && !get_image(di, &dst);
+    if (have_dst && si && !get_image(si, &src)) {
         FbParams p = {
             .view = get_int(d, P_VIEW, t), .mode = get_int(d, P_MODE, t), .layout = get_int(d, P_LAYOUT, t),
             .detail = get_int(d, P_DETAIL, t), .faces = get_string(d, P_FACES, t),
@@ -303,6 +307,7 @@ static OfxStatus action_render(OfxImageEffectHandle effect, OfxPropertySetHandle
         HostThreads th;
         host_threads(&th);
         if (!d->engine) d->engine = fb_engine_create();
+        if (d->engine) fb_engine_set_notice(d->engine, d->detached ? "SAVE AND REOPEN PROJECT TO USE SETTINGS" : NULL);
         const char *mem = get_string(d, P_MEMORY, t);
         if (d->engine && strcmp(mem, d->memory_seen ? d->memory_seen : "") != 0) {
             fb_engine_set_memory(d->engine, mem);
@@ -321,15 +326,15 @@ static OfxStatus action_render(OfxImageEffectHandle effect, OfxPropertySetHandle
                         "track=%.1f identify=%.1f render=%.1f ms\n", (int)t, src.w, src.h, src.depth, src.ncomp, th.api.max_threads,
                         s->faces, s->embeddings, s->prepare_ms, s->detect_ms, s->track_ms, s->identify_ms, s->render_ms);
             }
-        } else {
-            /* Never pass the unblurred picture through by accident. */
-            fprintf(stderr, "[VR180FaceBlur] frame %d failed; output blanked\n", (int)t);
-            for (int y = 0; y < dst.h; ++y)
-                memset((char *)dst.base + y * dst.stride, 0, (size_t)dst.w * dst.ncomp * (dst.depth / 8));
         }
     }
-    gEffect->clipReleaseImage(si);
-    gEffect->clipReleaseImage(di);
+    if (rc != kOfxStatOK && have_dst) {     /* never pass the unblurred picture through by accident */
+        fprintf(stderr, "[VR180FaceBlur] frame %d failed; output blanked\n", (int)t);
+        for (int y = 0; y < dst.h; ++y)
+            memset((char *)dst.base + y * dst.stride, 0, (size_t)dst.w * dst.ncomp * (dst.depth / 8));
+    }
+    if (si) gEffect->clipReleaseImage(si);
+    if (di) gEffect->clipReleaseImage(di);
     return rc;
 }
 

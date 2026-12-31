@@ -13,6 +13,8 @@ You choose who stays visible: for example, keep your own face and blur everybody
 
 Install and enable the plugin as described in the [main README](../README.md), then add **VR180 Face Blur** to a clip, or to a whole track.
 
+> **After adding the filter in Shotcut, save the project and open it again.** Until then every face is blurred with the default settings, your changes to the settings do nothing, and a yellow notice on the picture reminds you. This is caused by a bug in Shotcut's handling of OpenFX filters. The same goes for a pasted filter.
+
 Every face is now blurred. If that is all you need, you are done.
 
 **To keep someone visible:**

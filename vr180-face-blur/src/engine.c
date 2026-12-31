@@ -67,6 +67,7 @@ struct FbEngine {
     struct { int track_id; float q; float e[FB_EMBED_DIM]; uint8_t crop[FB_CROP_BYTES]; } late[MAX_EMBED];
     int nlate;
     const FbImage *src;
+    const char *notice;
     FbFaceInfo info[MAX_TRACKS];
     int ninfo;
     FbStats stats;
@@ -715,6 +716,8 @@ int fb_engine_render(FbEngine *e, const FbImage *src, const FbImage *dst, double
         if (p->view == FB_VIEW_NUMBERS_NO_BLUR)
             draw_label(&g, dst, 0.0f, -0.28f * span_y, 0.03f, 1.6f * min_size, "SETUP VIEW - BLUR IS OFF", amber);
     }
+    if (e->notice)
+        draw_label(&g, dst, 0.0f, 0.3f * span_y, 0.03f, span_y / 50.0f, e->notice, (FbColor){1.0f, 0.75f, 0.1f});
     e->stats.render_ms = fb_now_ms() - t0;
     e->stats.faces = e->ninfo;
     rc = 0;
@@ -748,6 +751,8 @@ const char *fb_engine_get_memory(FbEngine *e, int *changed) {
     e->memory_changed = 0;
     return e->memory ? e->memory : "";
 }
+
+void fb_engine_set_notice(FbEngine *e, const char *text) { e->notice = text; }
 
 int fb_engine_faces(const FbEngine *e, FbFaceInfo *out, int max) {
     int n = e->ninfo < max ? e->ninfo : max;

@@ -59,6 +59,9 @@ int       fb_engine_render(FbEngine *e, const FbImage *src, const FbImage *dst, 
 void        fb_engine_set_memory(FbEngine *e, const char *text);
 const char *fb_engine_get_memory(FbEngine *e, int *changed);  /* changed: needs storing */
 
+/* A static text drawn on the picture in every view, or NULL. */
+void           fb_engine_set_notice(FbEngine *e, const char *text);
+
 int            fb_engine_faces(const FbEngine *e, FbFaceInfo *out, int max);
 const FbStats *fb_engine_stats(const FbEngine *e);
 
