@@ -3,7 +3,7 @@
 
 Build the test library first (see README), then: python tests/benchmark.py [frames per case, default 150]
 Prints the median and 95th percentile time per frame, and a checksum of the last picture: if it differs
-between two versions of the code, the output has changed. FB_TEST_LIB selects another build of the
+between two versions of the code at the same number of frames, the output has changed. FB_TEST_LIB selects another build of the
 library, FB_THREADS the number of threads. Close other programs, and compare several runs.
 
 The frame never changes, so moving faces and lost tracks are not covered, and a cache for unchanged
