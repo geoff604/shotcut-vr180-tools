@@ -9,7 +9,8 @@
 #define FB_MAX_FACES 128
 #define FB_LOW_SCORE 0.25f          /* weakest detection that may continue a track */
 
-static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+/* NaN becomes lo. */
+static inline float clampf(float v, float lo, float hi) { return v > lo ? (v < hi ? v : hi) : lo; }
 static inline int   clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 /* ---- geometry ----------------------------------------------------------

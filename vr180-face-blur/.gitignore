@@ -1,0 +1,3 @@
+build/
+openfx/
+!tests/data/*.jpg

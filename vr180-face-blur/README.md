@@ -1,0 +1,97 @@
+# VR180 Face Blur
+
+An OpenFX plugin for Shotcut that finds, tracks and permanently blurs faces in **side-by-side VR180** video (and flat video).
+You choose who stays visible: for example, keep your own face and blur everybody else.
+
+- **Blur everyone except the people you list**, or blur only the people you list. Faces are recognized, so somebody who leaves and comes back, or appears after a cut, keeps the same number.
+- **Made for VR180.** Faces are found all over the 180° view, including near the edges, top and bottom. Both eyes get the same blur patch at the depth of the face, so it does not shimmer or float in the headset.
+- **Cannot be undone.** The face is reduced to a few soft patches of colour, wider than any facial feature, even at the lowest strength.
+- **Fast.** Multi-threaded CPU code with AVX2, no GPU and no extra downloads: about 37 ms per 8192×4096 frame and 24 ms per 4096×2048 frame on a 16-thread desktop PC.
+- **8-bit, 16-bit and float**, so it works in 10-bit projects.
+
+## Quick start
+
+Install and enable the plugin as described in the [main README](../README.md), then add **VR180 Face Blur** to a clip, or to a whole track.
+
+Every face is now blurred. If that is all you need, you are done.
+
+**To keep someone visible:**
+
+1. Set **View** to **Setup: Face Numbers**. Every face gets a number.
+2. Play or scrub through a few places where the person's face is clearly visible, so the plugin learns it.
+3. Type the number into **Face Numbers**, for example `1`, or `1, 3` for several people. Their rings turn green, which means visible.
+4. Set **View** back to **Final Result**, and save the project.
+
+**Watch the finished video before you publish it.** No detector finds every face. See [Fixing problems](#fixing-problems).
+
+## Settings
+
+| Setting | What it does |
+|---|---|
+| **View** | *Final Result* for export. *Setup: Face Numbers* shows numbers and rings: red is blurred, green is visible, `?` is not numbered yet. *Setup: Face Numbers (Blur Off)* also turns the blur off, with a warning on the picture. |
+| **Blur** | *Everyone Except Listed Faces* or *Only Listed Faces*. |
+| **Face Numbers** | Numbers from the Setup view: `1, 3` or `2-5`. |
+| **Blur Strength** | 0 already hides the face. Higher values also remove skin tones and shading. |
+| **Blur Size (%)** | Raise it to cover hair and ears. |
+| **Edge Softness** | Width of the soft edge. |
+| **Video Layout** | VR180 side-by-side (default), VR180 single eye, flat side-by-side, or flat. |
+| **Detection Detail** | *High* finds smaller and more distant faces; *Fast* is for close-ups or slower computers. |
+| **Detection Sensitivity** | Raise it if a face is missed, lower it if other things get blurred. |
+| **Recognition Strictness** | Lower it if a listed person gets blurred, raise it if somebody else is taken for them. |
+| **Hold After Lost (frames)** | Keeps blurring this long after a face turns away or is hidden. |
+| **Manual Area** | A round area, set by **X**, **Y**, **Size** and **Distance**, that is always blurred, or in which faces are never blurred. X, Y, Size and Distance can be keyframed. |
+| **Face Memory** | Filled in by the Setup view. Reset it to forget all faces. |
+
+Strength, size, softness and the area position can be keyframed.
+
+## Which mode is safer?
+
+*Everyone Except Listed Faces* fails safe: when the plugin is not sure who somebody is, it blurs them. The person you listed may be blurred for a moment, but strangers are not shown because of a recognition mistake.
+
+*Only Listed Faces* works the other way: a listed person who is not recognized, for example in profile, stays visible. Use it only when that is acceptable, and check the result closely.
+
+## Fixing problems
+
+| Problem | Try |
+|---|---|
+| A face is missed | Raise **Detection Sensitivity**, or set **Detection Detail** to *High*. For what is still missed, use **Manual Area: Always Blur This Area** (add another copy of the filter for each further area). |
+| A face is visible just before the blur starts | The plugin only sees the current frame, so it cannot blur a face before it can detect it. Cover that moment with a Manual Area. |
+| Something that is not a face is blurred | Lower **Detection Sensitivity**. |
+| The person to keep gets blurred at times | Go to that moment in the Setup view so the plugin learns the angle. If they show a second number there, list both numbers. Then try a lower **Recognition Strictness**. |
+| Somebody else stays visible | Raise **Recognition Strictness**. |
+| The blur lingers after a person leaves | Lower **Hold After Lost**. |
+
+Use one copy of the filter per track or clip. To use the same numbers on several clips, set up one of them first, then copy and paste the filter.
+
+## Privacy
+
+- Everything runs on your computer. Nothing is sent anywhere.
+- **Face Memory is biometric data.** The project file (`.mlt`) stores a numeric fingerprint of each face seen in the Setup view. It is not written into the exported video. Reset **Face Memory** before you share a project file, unless you want the recipient to have it.
+- Blurring a face does not make a person anonymous. Voice, clothes, tattoos, name tags, reflections and the location can still identify them.
+- Do not publish the original next to the blurred version, and remember that thumbnails and proxies are made from the original.
+
+## Build
+
+You need GCC or Clang (on Windows: [MinGW-w64](https://winlibs.com)) and the OpenFX headers. The model files are included.
+
+```bash
+./ofx/build.sh          # Linux, macOS, or Windows with Git Bash; fetches the headers if needed
+```
+
+For Windows PowerShell see the [main README](../README.md). CMake works too: `cmake -S . -B build -G Ninja -DOFX_INCLUDE_DIR=path/to/openfx/include`, then `cmake --build build`.
+
+The plugin was developed and tested on Windows with GCC 16 and melt 7.43 (Shotcut 26.11). The Linux and macOS builds have not been tested yet.
+
+## Tests
+
+The tests render VR180 scenes, run the whole engine on them and check who is blurred, stereo depth, pixel formats, face memory, cuts, crossing people and more. They need Python 3 with `numpy` and `Pillow`.
+
+```bash
+mkdir -p build/tests
+gcc -O3 -std=gnu11 -Wa,-muse-unaligned-vector-move -shared -static -I. -Isrc tests/bench_lib.c src/*.c src/models.S -lm -o build/tests/fbtest.dll   # Windows
+python tests/test_engine.py
+```
+
+On Linux: `make test`. Set the environment variable `VR180_FACE_BLUR_LOG=1` to print the time spent on every frame.
+
+[How it works](docs/architecture-and-notes.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · License: [MIT](LICENSE); the included face models are MIT (YuNet) and Apache 2.0 (SFace).

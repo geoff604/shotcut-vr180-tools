@@ -595,11 +595,11 @@ int fb_engine_render(FbEngine *e, const FbImage *src, const FbImage *dst, double
      * export delivers frames slightly out of order, which is not a jump. */
     if (abs(t - e->t) > 12) e->ntracks = 0;
     e->t = t;
-    if (!e->faces_text || strcmp(e->faces_text, list) != 0 || e->mode != p->mode || e->strict_i != (int)p->strictness) {
+    if (!e->faces_text || strcmp(e->faces_text, list) != 0 || e->mode != p->mode || e->strict_i != (int)clampf(p->strictness, 0.0f, 100.0f)) {
         free(e->faces_text);
         e->faces_text = copy_text(list);
         e->mode = p->mode;
-        e->strict_i = (int)p->strictness;
+        e->strict_i = (int)clampf(p->strictness, 0.0f, 100.0f);
         for (int i = 0; i < e->ntracks; ++i) {
             e->tracks[i].selected = 0;
             e->tracks[i].embed_t = NEVER;

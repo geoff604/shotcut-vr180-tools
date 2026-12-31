@@ -261,10 +261,13 @@ static int configure(Detector *d, const Geom *g, int detail) {
     /* Never upsample by more than needed for one full tile. */
     int w = kWidth[detail];
     while (w > 256 && w > g->w + 127) w -= 128;
-    const float span = g->w * g->kx, k = span / w;
-    int h = (int)ceilf((g->sphere ? 2.0f * FB_PI / 3.0f : g->h * g->ky) / k);
-    h = (h + 127) / 128 * 128;
-    if (h > 8192) return -1;
+    const float span = g->w * g->kx, span_y = g->sphere ? 2.0f * FB_PI / 3.0f : g->h * g->ky;
+    float k = span / w;
+    if (span_y / k > 4096.0f) {         /* extremely tall picture: limit the work instead */
+        k = span_y / 4096.0f;
+        w = clampi(((int)ceilf(span / k) + 127) / 128 * 128, 128, w);
+    }
+    const int h = ((int)ceilf(span_y / k - 1e-3f) + 127) / 128 * 128;
     if (2 * w > d->xtcap) {
         free(d->xt);
         d->xtcap = 0;
@@ -488,12 +491,16 @@ int detector_patch(const Detector *d, int eye, float lon, float lat, float size,
     float mean = 0.0f, var = 0.0f;
     for (int j = 0; j < PATCH_N; ++j)
         for (int i = 0; i < PATCH_N; ++i) {
-            int x = (int)floorf(cx + (i - 0.5f * PATCH_N + 0.5f) * sx);
-            int y = (int)floorf(cy + (j - 0.5f * PATCH_N + 0.5f) * step);
+            const float fx = cx + (i - 0.5f * PATCH_N + 0.5f) * sx - 0.5f;
+            const float fy = cy + (j - 0.5f * PATCH_N + 0.5f) * step - 0.5f;
+            const int x = (int)floorf(fx), y = (int)floorf(fy);
             float s = 0.0f;
-            if (x >= 0 && x < v->w && y >= 0 && y < v->h) {
-                const uint8_t *p = v->img + ((size_t)y * v->w + x) * 3;
-                s = 0.3f * p[0] + 0.6f * p[1] + 0.1f * p[2];
+            if (x >= 0 && x + 1 < v->w && y >= 0 && y + 1 < v->h) {
+                const uint8_t *p = v->img + ((size_t)y * v->w + x) * 3, *q = p + (size_t)v->w * 3;
+                const float u = fx - x, w = fy - y;
+                const float a = (1 - u) * (1 - w), b = u * (1 - w), c = (1 - u) * w, e = u * w;
+                s = 0.3f * (a * p[0] + b * p[3] + c * q[0] + e * q[3]) + 0.6f * (a * p[1] + b * p[4] + c * q[1] + e * q[4]) +
+                    0.1f * (a * p[2] + b * p[5] + c * q[2] + e * q[5]);
             }
             out[j * PATCH_N + i] = s;
             mean += s;
@@ -525,6 +532,17 @@ float detector_search(const Detector *d, int eye, const float *patch, float size
                 if (c > best) { best = c; bx = x; by = y; }
             }
     }
+    /* Peak of a parabola through the best position and its horizontal neighbours. */
+    float side[2] = {-1.0f, -1.0f};
+    const float s = step / 3.0f;
+    for (int e = 0; e < 2; ++e)
+        if (best > 0.0f && detector_patch(d, eye, bx + (e ? s : -s), by, size, cur)) {
+            side[e] = 0.0f;
+            for (int k = 0; k < PATCH_N * PATCH_N; ++k) side[e] += cur[k] * patch[k];
+        }
+    const float curve = side[0] + side[1] - 2.0f * best;
+    if (side[0] > 0.0f && side[1] > 0.0f && curve < -1e-6f)
+        bx += s * clampf(0.5f * (side[0] - side[1]) / curve, -1.0f, 1.0f);
     *lon = bx;
     *lat = by;
     return best;

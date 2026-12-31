@@ -24,3 +24,9 @@ API int t_embed(const uint8_t *rgb112, float *out) {
     if (!n) { n = fb_sface_create(); s = fb_aligned_alloc(fb_sface_scratch()); }
     fb_sface_run(n, rgb112, out, s); return 0;
 }
+/* Any row order and padding: base points at the top row. */
+API int t_render_raw(void *e, void *pool, void *src, ptrdiff_t ss, void *dst, ptrdiff_t ds, int w, int h, int nc, int depth,
+                     double t, const FbParams *p) {
+    FbImage a = {src, ss, w, h, nc, depth}, b = {dst, ds, w, h, nc, depth};
+    return fb_engine_render(e, &a, &b, t, p, (FbThreads *)pool);
+}
