@@ -14,8 +14,8 @@
 
 ## One frame
 
-1. **Copy and sample.** One pass over the frame copies it and makes small views of each eye: the main view, a quarter-size copy for very large faces, and two views tilted 62° up and down, where the equirectangular picture is too stretched for a detector.
-2. **Detect** faces with YuNet in overlapping tiles, on every frame and in both eyes.
+1. **Copy and sample.** Up to two threads copy the frame while the others make small views of each eye: the main view, a quarter-size copy for very large faces, and two views tilted 62° up and down, where the equirectangular picture is too stretched for a detector.
+2. **Detect** faces with YuNet in overlapping tiles, on every frame and in both eyes. A tile starts as soon as its pixels are ready, while the frame is still being copied. Timings: [speed log](speed-log.md).
 3. **Pair the eyes.** Left and right detections are matched using the disparity expected from the face size, then refined to subpixel precision by image matching.
 4. **Track.** Each track keeps its observations by frame number and fits a line through nearby ones. The result does not depend on the order in which frames arrive, so scrubbing and parallel export work. A lost face is followed by image matching, then held for the chosen number of frames. Cuts end all tracks.
 5. **Recognize** with SFace. New tracks and faces close to each other are checked at once. Known faces are re-checked every few frames, during the detection of the next frame, which uses otherwise idle threads.

@@ -15,7 +15,7 @@ S=...    # folder with perf.py, its Python environment and frames
 for w in 2048 4096; do $S/venv/Scripts/python $S/perf.py $w 150; done
 ```
 
-`perf.py` sha256 `95100d1f…af19ba89`, frames `perf2048.npy` `e1b3bc05…e79a97d` and `perf4096.npy` `2d32844d…02e1a129`.
+`perf.py` sha256 `95100d1f…bf19ba89`, frames `perf2048.npy` `e1b3bc05…e79a97d` and `perf4096.npy` `2d32844d…02e1a129`.
 It is not in the repository because its frames are made from LFW photos.
 
 It renders one still frame with four faces 150 times. A cache for unchanged frames would therefore look
