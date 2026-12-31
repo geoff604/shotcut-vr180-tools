@@ -30,9 +30,9 @@ Every face is now blurred. If that is all you need, you are done.
 
 | Setting | What it does |
 |---|---|
-| **View** | *Final Result* for export. *Setup: Face Numbers* shows numbers and rings: red is blurred, green is visible, `?` is not numbered yet. *Setup: Face Numbers (Blur Off)* also turns the blur off, with a warning on the picture. |
+| **View** | *Final Result* for export. *Setup: Face Numbers* shows numbers and rings: red is blurred, green is visible. A yellow letter marks something without a number. *Setup: Face Numbers (Blur Off)* also turns the blur off, with a warning on the picture. |
 | **Blur** | *Everyone Except Listed Faces* or *Only Listed Faces*. |
-| **Face Numbers** | Numbers from the Setup view: `1, 3` or `2-5`. |
+| **Face Numbers** | Numbers and [letters](#letters) from the Setup view: `1, 3`, `2-5` or `1, B`. |
 | **Blur Strength** | 0 already hides the face. Higher values also remove skin tones and shading. |
 | **Blur Size (%)** | Raise it to cover hair and ears. |
 | **Edge Softness** | Width of the soft edge. |
@@ -46,6 +46,16 @@ Every face is now blurred. If that is all you need, you are done.
 
 Strength, size, softness and the area position can be keyframed.
 
+## Letters
+
+Something the plugin cannot recognize gets a yellow letter (`A` to `Z`, then `AA`...) instead of a number: a face that is too small or turned away, or a thing mistaken for a face, such as a hand. List the letter in **Face Numbers** to treat it like a listed face.
+
+- **A letter belongs to one moment, not to a person.** It follows one object for as long as it is tracked. After a cut, or when the object was lost for a while, there is a new letter.
+- **Play through the whole time the object is visible in the Setup view.** The plugin saves where the object was at which time. Where it was not played, the letter may have no effect.
+- **A letter never uncovers a clear face** in *Everyone Except Listed Faces*: as soon as the plugin sees a recognizable face there, it is blurred. An unclear face can become visible, so only list letters of things you have looked at.
+- **Moving the clip, trimming its start or pasting the filter to another clip makes the letters useless.** Remove them from the list and play the Setup view again. Numbers keep working.
+- `?` means that there is no letter, for example because the memory is full (6000 positions). Reset **Face Memory** to start again.
+
 ## Which mode is safer?
 
 *Everyone Except Listed Faces* fails safe: when the plugin is not sure who somebody is, it blurs them. The person you listed may be blurred for a moment, but strangers are not shown because of a recognition mistake.
@@ -58,8 +68,8 @@ Strength, size, softness and the area position can be keyframed.
 |---|---|
 | A face is missed | Raise **Detection Sensitivity**, or set **Detection Detail** to *High*. For what is still missed, use **Manual Area: Always Blur This Area** (add another copy of the filter for each further area). |
 | A face is visible just before the blur starts | The plugin only sees the current frame, so it cannot blur a face before it can detect it. Cover that moment with a Manual Area. |
-| Something that is not a face is blurred | Lower **Detection Sensitivity**. |
-| A face shows `?` | It is too small, blurred or turned away to recognize. Play on until it faces the camera, or raise **Settings > Preview Scaling** in Shotcut. A face with `?` is always blurred in *Everyone Except Listed Faces*. |
+| Something that is not a face is blurred | List its [letter](#letters), or lower **Detection Sensitivity**. |
+| A face shows a letter | It is too small, blurred or turned away to recognize, or it is not a face. See [Letters](#letters). To get a number, play on until it faces the camera, or raise **Settings > Preview Scaling** in Shotcut. |
 | The person to keep gets blurred at times | Go to that moment in the Setup view so the plugin learns the angle. If they show a second number there, list both numbers. Then try a lower **Recognition Strictness**. |
 | Somebody else stays visible | Raise **Recognition Strictness**. |
 | The blur lingers after a person leaves | Lower **Hold After Lost**. |

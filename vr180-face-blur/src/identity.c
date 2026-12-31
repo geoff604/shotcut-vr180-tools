@@ -133,6 +133,8 @@ void gallery_parse(Gallery *g, const char *text) {
             }
             if (p->n < FB_MAX_SAMPLES) memcpy(p->s[p->n++], raw, FB_EMBED_DIM);
             end = (char *)t + SAMPLE_CHARS;
+        } else if (*t == 'n') {     /* letters follow, see labels.c */
+            break;
         } else {
             return;
         }

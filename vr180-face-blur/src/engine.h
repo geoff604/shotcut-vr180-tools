@@ -19,7 +19,7 @@ enum { FB_ZONE_OFF, FB_ZONE_BLUR, FB_ZONE_KEEP, FB_ZONE_COUNT };
 
 typedef struct FbParams {
     int view, mode, layout, detail;
-    const char *faces;          /* selected face numbers, e.g. "1, 3" */
+    const char *faces;          /* selected face numbers and letters, e.g. "1, 3, B" */
     float strength;             /* 0..100 */
     float coverage;             /* face size multiplier, 1 = detector box */
     float softness;             /* feather width relative to the blurred area */
@@ -44,6 +44,7 @@ typedef struct FbFaceInfo {     /* per-frame result, for tests and logging */
     float score;                /* 0 when the position was predicted, not detected */
     float similarity;
     int track, person, blurred;
+    int label;                  /* letter shown instead of a number: 1 = A, 0 = none */
 } FbFaceInfo;
 
 typedef struct FbStats { double prepare_ms, detect_ms, track_ms, identify_ms, render_ms; int faces, embeddings; } FbStats;

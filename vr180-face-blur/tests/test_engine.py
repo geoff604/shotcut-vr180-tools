@@ -164,6 +164,40 @@ def test_memory():
     e.set_memory(bytes(b)); assert set(states(src, e.render(src, 2, params())).values()) == {"blurred"}
 
 
+def test_letters():
+    """Faces too small for a number get a letter, which works in a separate engine (the export process)."""
+    def frame(i, size=None):            # a small far face that drifts, and a clear one
+        spots = {"b": (-30 + .1 * i, 5, size or 1.6), "a": (25, 0, 1.0)}
+        big = make(spots); return big.reshape(W // 4, 4, W // 2, 4, 3).mean((1, 3)).round().astype(np.uint8)
+    def far(e): return min(e.faces(), key=lambda q: abs(np.radians(-32) - q.lon))
+    def near(e): return min(e.faces(), key=lambda q: abs(np.radians(25) - q.lon))
+    frames = [frame(i) for i in range(12)]; e = Engine(); seen = set()
+    for t, f in enumerate(frames): e.render(f, 100 + t, params(view=1, detail=2)); seen.add((far(e).person, far(e).label))
+    assert seen == {(0, 1)}, seen           # A all the way
+    assert near(e).person and not near(e).label
+    mem = e.memory()[0]
+    assert set(mem) <= set(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")
+    for text, mode, want in ((b"A", 0, 0), (b"a", 0, 0), (b"7, A-C", 0, 0), (b"B", 0, 1), (b"AA", 0, 1), (b"", 0, 1), (b"A", 1, 1), (b"B", 1, 0)):
+        x = Engine(); x.set_memory(mem)
+        for t, f in enumerate(frames):
+            x.render(f, 100 + t, params(detail=2, mode=mode, faces=text))
+            if t: assert far(x).blurred == want and near(x).blurred == (mode == 0), (text, mode, t)
+        assert x.memory()[0] == mem
+    def blurred(img, t):
+        x = Engine(); x.set_memory(mem); [x.render(img, t + i, params(detail=2, faces=b"A")) for i in (0, 1)]; return all(q.blurred for q in x.faces())
+    assert not blurred(frames[10], 110)
+    assert blurred(frames[10], 400), "another time"
+    assert blurred(frames[10][:, ::-1].copy(), 110), "another place"
+    x = Engine(); x.set_memory(mem)         # it comes closer and turns out to be a clear face
+    for t in range(24): x.render(frame(t, 1.6 - .03 * t), 100 + t, params(detail=2, faces=b"A"))
+    assert far(x).blurred, "a letter must not uncover a clear face"
+    r = np.random.default_rng(2)            # damaged text must be harmless
+    for i in range(150):
+        b = bytearray(mem)
+        for _ in range(r.integers(1, 12)): b[r.integers(len(b))] = r.integers(1, 256)
+        x.set_memory(bytes(b[:r.integers(len(b))] if i % 3 == 0 else b)); x.render(frames[0], 100, params(view=1, detail=2, faces=b"A"))
+
+
 def test_zones():
     src = make(); y, x = box(src, (10, 40, 2), 0)
     out = Engine().render(src, 0, params(zone=1, zone_x=50 + 10 / 1.8, zone_y=50 - 40 / 1.8, zone_size=15))

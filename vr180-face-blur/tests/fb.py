@@ -15,7 +15,7 @@ class Params(C.Structure):
 
 class Info(C.Structure):
     _fields_ = [(n, C.c_float) for n in "lon lat disparity w h roll score similarity".split()] + \
-               [(n, C.c_int) for n in "track person blurred".split()]
+               [(n, C.c_int) for n in "track person blurred label".split()]
 
 
 class Stats(C.Structure):

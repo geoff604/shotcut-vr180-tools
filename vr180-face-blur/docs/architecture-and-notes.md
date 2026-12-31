@@ -18,6 +18,7 @@
 2. **Detect** faces with YuNet in overlapping tiles, on every frame and in both eyes. A tile starts as soon as its pixels are ready, while the frame is still being copied. Timings: [speed log](speed-log.md).
 3. **Pair the eyes.** Left and right detections are matched using the disparity expected from the face size, then refined to subpixel precision by image matching.
 4. **Track.** Each track keeps its observations by frame number and fits a line through nearby ones. The result does not depend on the order in which frames arrive, so scrubbing and parallel export work. A lost face is followed by image matching, then held for the chosen number of frames. Cuts end all tracks.
+   A possible new face is checked again on an upright close-up at three sizes, because the detector mistakes some hands, arms and bottles for faces, in both eyes alike. The mean of the first score and the middle close-up score must reach the sensitivity limit; a number needs 0.75.
 5. **Recognize** with SFace. New tracks and faces close to each other are checked at once. Known faces are re-checked every few frames, during the detection of the next frame, which uses otherwise idle threads.
 6. **Blur.** Each face is sampled into a 48×48 patch on the plane facing the viewer, blurred with a Gaussian, and drawn back through a smooth elliptical mask. Both eyes use the same patch at the disparity of the face, with a small colour offset per eye. A visible face cuts a hole into the blur of someone behind it. 8-bit output is dithered to avoid banding.
 
@@ -42,6 +43,7 @@ Recognition itself was measured on LFW as well: at the default strictness, 98% o
 - The face memory is a string parameter written with `paramSetValue`; MLT saves it in the project. It only uses letters, digits, `.`, `_` and `-`, because MLT reads `=` and `;` as keyframes.
 - **A filter that was just added in Shotcut is a damaged copy.** Shotcut makes the filter twice and copies all properties from the first to the second (`Properties::inherit`). That also copies MLT's internal effect object, but without its data pointers: the plugin's instance data is gone and the list MLT uses to pass settings on is empty. Before this was handled, rendering failed and MLT showed the unblurred picture. Now the first render makes new instance data (`detached`), so faces are blurred, but only with the settings copied along (normally the defaults), and a notice on the picture says to save and reopen the project. Filters loaded from a project file are fine, and so are exports, which load one.
 - MLT shows the source picture when a render fails, so every failure must blank the output.
+- **Letters** (`src/labels.c`) are trails of positions with an 8x8 thumbnail, stored after the people in the face memory. The Setup view also stores every frame in which a letter changes to another track, so the export, which runs in its own process, repeats its decisions. The choice of a letter must not depend on which letters are listed.
 - MLT stores choice parameters by label. Changing a label breaks saved projects.
 - If a frame cannot be processed, the plugin writes black instead of passing the unblurred picture through.
 

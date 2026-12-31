@@ -106,4 +106,25 @@ void  person_add(Person *p, const float *e);
 #define FB_CROP_BYTES (112 * 112 * 3)
 float face_crop(const FbImage *src, const Geom *g, const Face *f, uint8_t *crop);
 float face_quality(const Geom *g, const Face *f);
+#define FB_CLEAR_FACE 0.4f          /* quality from which a face gets a number... */
+#define FB_SAME_PERSON 0.38f
+#define FB_SURE_FACE 0.75f          /* ...if it is this surely a face */
+
+/* ---- letters for what cannot be recognized ------------------------------ */
+#define FB_MAX_LABEL 5000           /* A..Z, AA..ZZ, AAA... */
+#define FB_MAX_MARKS 6000
+#define LOOK_N 8
+typedef struct Mark { int id, t; float lon, lat, h; uint8_t look[LOOK_N * LOOK_N]; } Mark;
+typedef struct Labels { int n, next; Mark m[FB_MAX_MARKS]; } Labels;
+void  labels_reset(Labels *l);
+void  labels_parse(Labels *l, const char *text);
+char *labels_append(const Labels *l, char *s);
+int   labels_find(const Geom *g, const Labels *l, const Mark *q, const uint8_t *taken, float *dist);
+int   labels_recorded(const Geom *g, const Labels *l, const Mark *q);
+int   labels_mark(const Geom *g, Labels *l, const Mark *q, int id, int must, int *changed);
+void  labels_merge(Labels *l, int from, int to);
+int   label_listed(const char *s, int id);
+void  label_name(int id, char out[4]);
+void  look_from_patch(const float *patch, uint8_t *look);
+float look_similarity(const uint8_t *a, const uint8_t *b);
 #endif

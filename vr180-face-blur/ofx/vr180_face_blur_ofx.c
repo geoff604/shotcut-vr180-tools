@@ -52,7 +52,7 @@ static const ParamDef kParams[P_COUNT] = {
         'c', 0, FB_VIEW_FINAL, 0, 0, {"Final Result", "Setup: Face Numbers", "Setup: Face Numbers (Blur Off)"}},
     [P_MODE] = {"mode", "Blur", "Who gets blurred. With no face numbers listed, the first choice blurs everyone.",
         'c', 0, FB_MODE_EXCEPT, 0, 0, {"Everyone Except Listed Faces", "Only Listed Faces"}},
-    [P_FACES] = {"faces", "Face Numbers", "Numbers from the Setup view, for example: 1, 3", 's', 0, 0, 0, 0, {0}},
+    [P_FACES] = {"faces", "Face Numbers", "Numbers and letters from the Setup view, for example: 1, 3, B", 's', 0, 0, 0, 0, {0}},
     [P_STRENGTH] = {"strength", "Blur Strength", "Every setting hides the face permanently; higher values also remove skin tones and shading.",
         'd', 1, 50, 0, 100, {0}},
     [P_COVERAGE] = {"coverage", "Blur Size (%)", "Size of the blurred area relative to the detected face. Raise it to cover hair and ears.",

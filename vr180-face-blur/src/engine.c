@@ -21,7 +21,7 @@
   #include <time.h>
 #endif
 
-enum { HIST = 32, MAX_TRACKS = 160, SIG_W = 24, SIG_H = 12, MAX_EMBED = 12, NEVER = INT_MIN / 4 };
+enum { HIST = 32, MAX_TRACKS = 160, SIG_W = 24, SIG_H = 12, MAX_EMBED = 12, CLOSE_UP = 96, MAX_REJECTS = 48, NEVER = INT_MIN / 4 };
 
 typedef struct Obs { int t; float lon, lat, disp, w, h, roll, score; } Obs;
 
@@ -35,11 +35,15 @@ typedef struct Track {
     int selected, sel_person;
     float evidence, similarity;
     int embed_t, embeds;
+    /* letter for something without a number */
+    int label, clear, look_ok;      /* clear: was seen well enough for a number */
+    uint8_t look[LOOK_N * LOOK_N];
     /* this frame */
     int face;                       /* matched detection, -1 = none */
     int lost;                       /* frames to the nearest real detection */
     int crowded;
     float quality;
+    float sure;                     /* how sure it is a face, when last checked */
     Obs now;                        /* smoothed state */
 } Track;
 
@@ -49,16 +53,22 @@ struct FbEngine {
     Renderer *ren;
     Face faces[2 * FB_MAX_FACES];
     int nfaces;
+    float sure[2 * FB_MAX_FACES];   /* second opinion per face, see look_again() */
+    int check[2 * FB_MAX_FACES], nchecks;
+    struct { int t; float lon, lat, h, score; } reject[MAX_REJECTS];    /* recently found not to be faces */
+    int nrejects;
     Track tracks[MAX_TRACKS];
     int ntracks, next_id;
     int t;
     uint8_t sig[SIG_W * SIG_H];
     int sig_ok, sig_t;
     Gallery gallery;
+    Labels labels;
     char *memory;
     int memory_changed;
     char *faces_text;
     int mode, strict_i, layout, detail;
+    float sensitivity;
     void *id_scratch[64];
     /* embedding work list */
     struct { int track; float q; float e[FB_EMBED_DIM]; uint8_t crop[FB_CROP_BYTES]; } job[MAX_EMBED];
@@ -260,13 +270,69 @@ static void forget_identity(FbEngine *e) {
     e->nlate = 0;
     for (int i = 0; i < e->ntracks; ++i) {
         Track *k = &e->tracks[i];
-        k->person = k->selected = k->sel_person = k->embeds = 0;
+        k->person = k->selected = k->sel_person = k->embeds = k->label = 0;
         k->evidence = k->similarity = 0.0f;
         k->embed_t = NEVER;
     }
 }
 
-static void update_tracks(FbEngine *e, int t, const FbParams *p) {
+static void *id_scratch(FbEngine *e, int thread) {
+    if (!e->id_scratch[thread]) {
+        const size_t a = fb_sface_scratch(), b = fb_yunet_scratch(CLOSE_UP, CLOSE_UP);
+        e->id_scratch[thread] = fb_aligned_alloc(a > b ? a : b);
+    }
+    return e->id_scratch[thread];
+}
+
+/* The detector mistakes some hands, arms and bottles for faces, and does so in both eyes. An upright
+ * close-up at three sizes is a good second opinion: real faces score high at most sizes. */
+static void look_again(void *arg, int i, int thread) {
+    FbEngine *e = arg;
+    const int j = e->check[i];
+    const Face *f = &e->faces[j];
+    const int s = f->has[1] && (!f->has[0] || f->eye[1].score > f->eye[0].score);
+    const EyeFace *q = &f->eye[s];
+    static const float part[3] = {0.35f, 0.5f, 0.7f};       /* face size in the close-up */
+    float best[3] = {0.0f, 0.0f, 0.0f};
+    void *mem = id_scratch(e, thread);
+    float *rgb = malloc(sizeof(float) * CLOSE_UP * CLOSE_UP * 3);
+    uint8_t *img = malloc(CLOSE_UP * CLOSE_UP * 3);
+    e->sure[j] = 1.0f;                                       /* out of memory: treat it as a face */
+    if (mem && rgb && img) {
+        for (int z = 0; z < 3; ++z) {
+            const float step = fmaxf(q->w, q->h) / (part[z] * CLOSE_UP), half = 0.5f * CLOSE_UP;
+            const float c = cosf(q->roll) * step, n = sinf(q->roll) * step;
+            const PatchMap m = {-half * (c + n), half * (c - n), c, n, n, -c};
+            sample_patch(e->src, &e->g, s, q->lon, q->lat, &m, CLOSE_UP, rgb,
+                         e->src->depth == 8 ? 1.0f : (e->src->depth == 16 ? 1.0f / 257.0f : 255.0f));
+            for (int k = 0; k < CLOSE_UP * CLOSE_UP * 3; ++k) img[k] = (uint8_t)clampf(rgb[k] + 0.5f, 0.0f, 255.0f);
+            FbDet d[32];
+            const int nd = fb_yunet_run(yunet(), img, CLOSE_UP * 3, CLOSE_UP, CLOSE_UP, 0.1f, d, 32, mem);
+            for (int k = 0; k < nd; ++k) {
+                const float x = d[k].x + 0.5f * d[k].w - half, y = d[k].y + 0.5f * d[k].h - half;
+                if (x * x + y * y < 0.25f * half * half) best[z] = fmaxf(best[z], d[k].score);
+            }
+        }
+        const float lo = fminf(best[0], fminf(best[1], best[2])), hi = fmaxf(best[0], fmaxf(best[1], best[2]));
+        e->sure[j] = 0.5f * (q->score + best[0] + best[1] + best[2] - lo - hi);
+    }
+    free(rgb);
+    free(img);
+}
+
+/* Things that are not faces are found again in every frame: look closely every few frames only. */
+static int rejected_lately(const FbEngine *e, const Face *f, int t) {
+    for (int i = 0; i < MAX_REJECTS && i < e->nrejects; ++i) {
+        float u, v;
+        if (abs(e->reject[i].t - t) > 4 || fabsf(logf(e->reject[i].h / f->h)) > 0.25f ||
+            fmaxf(f->eye[0].score, f->eye[1].score) > e->reject[i].score + 0.1f) continue;
+        to_local(&e->g, e->reject[i].lon, e->reject[i].lat, f->lon, f->lat, &u, &v);
+        if (u * u + v * v < 0.04f * f->h * f->h) return 1;
+    }
+    return 0;
+}
+
+static void update_tracks(FbEngine *e, int t, const FbParams *p, FbThreads *th) {
     const Geom *g = &e->g;
     const int keep = p->hold > 8 ? p->hold : 8;
     int m = 0;
@@ -307,9 +373,31 @@ static void update_tracks(FbEngine *e, int t, const FbParams *p) {
         e->tracks[bi].face = bj;
     }
 
-    const float start = 0.85f - 0.006f * clampf(p->sensitivity, 0.0f, 100.0f);
+    /* Check possible new faces, and tracks for which it matters whether they are clearly a face. */
+    const float start = 0.8f - 0.006f * clampf(p->sensitivity, 0.0f, 100.0f);
+    e->nchecks = 0;
+    for (int j = 0; j < e->nfaces; ++j) {
+        e->sure[j] = -1.0f;
+        if (!used[j] && 0.5f + 0.5f * fmaxf(e->faces[j].eye[0].score, e->faces[j].eye[1].score) >= start &&
+            !rejected_lately(e, &e->faces[j], t)) e->check[e->nchecks++] = j;
+    }
+    for (int i = 0; i < m; ++i) {
+        const Track *k = &e->tracks[i];
+        if (k->face >= 0 && !(k->clear && k->person) && (p->view != FB_VIEW_FINAL || e->labels.n) &&
+            face_quality(g, &e->faces[k->face]) >= FB_CLEAR_FACE) e->check[e->nchecks++] = k->face;
+    }
+    th->run(th, look_again, e, e->nchecks);
+    for (int i = 0; i < e->nchecks; ++i) {
+        const int j = e->check[i], at = e->nrejects % MAX_REJECTS;
+        const Face *f = &e->faces[j];
+        if (used[j] || e->sure[j] >= start) continue;
+        e->reject[at].t = t;
+        e->reject[at].lon = f->lon; e->reject[at].lat = f->lat; e->reject[at].h = f->h;
+        e->reject[at].score = fmaxf(f->eye[0].score, f->eye[1].score);
+        if (++e->nrejects == 2 * MAX_REJECTS) e->nrejects = MAX_REJECTS;
+    }
     for (int j = 0; j < e->nfaces && e->ntracks < MAX_TRACKS; ++j) {
-        if (used[j] || e->faces[j].score < start) continue;
+        if (used[j] || e->sure[j] < start) continue;
         Track *k = &e->tracks[e->ntracks++];
         memset(k, 0, sizeof *k);
         k->id = ++e->next_id;
@@ -320,6 +408,7 @@ static void update_tracks(FbEngine *e, int t, const FbParams *p) {
     for (int i = 0; i < e->ntracks; ++i) {
         Track *k = &e->tracks[i];
         Obs o;
+        if (k->face >= 0 && e->sure[k->face] >= 0.0f) k->sure = e->sure[k->face];
         if (k->face >= 0) {
             const Face *f = &e->faces[k->face];
             const float roll = k->n ? pred[i].roll + wrap(f->roll - pred[i].roll) : f->roll;
@@ -402,7 +491,7 @@ static void check_cut(FbEngine *e, int t, const FbImage *src) {
             sig[y * SIG_W + x] = (uint8_t)(s / 16);
             diff += abs((int)sig[y * SIG_W + x] - e->sig[y * SIG_W + x]);
         }
-    if (e->sig_ok && diff > 28 * SIG_W * SIG_H) e->ntracks = 0;
+    if (e->sig_ok && diff > 28 * SIG_W * SIG_H) e->ntracks = e->nrejects = 0;
     memcpy(e->sig, sig, sizeof sig);
     e->sig_ok = 1;
     e->sig_t = t;
@@ -429,11 +518,6 @@ static int is_selected(const char *s, int number) {
     return 0;
 }
 
-static void *id_scratch(FbEngine *e, int thread) {
-    if (!e->id_scratch[thread]) e->id_scratch[thread] = fb_aligned_alloc(fb_sface_scratch());
-    return e->id_scratch[thread];
-}
-
 static void embed_task(void *arg, int i, int thread) {
     FbEngine *e = arg;
     void *mem = id_scratch(e, thread);
@@ -451,7 +535,7 @@ static void late_task(void *arg, int i, int thread) {
 }
 
 static void remember(FbEngine *e) {
-    char *s = gallery_format(&e->gallery);
+    char *s = labels_append(&e->labels, gallery_format(&e->gallery));
     if (!s) return;
     free(e->memory);
     e->memory = s;
@@ -469,7 +553,7 @@ static void enroll(FbEngine *e, Track *k, const float *emb, float q) {
         if (s > bs) { bs = s; best = &g->p[i]; }
         if (g->p[i].number == k->person) { own = &g->p[i]; os = s; }
     }
-    if (best && bs >= 0.38f && (!own || own == best || bs > os + 0.1f)) { own = best; os = bs; }
+    if (best && bs >= FB_SAME_PERSON && (!own || own == best || bs > os + 0.1f)) { own = best; os = bs; }
     if (own && os >= 0.25f) {
         k->person = own->number;
         /* Learning a view from a weak match can merge two people for good, and then keeping one of them
@@ -479,7 +563,7 @@ static void enroll(FbEngine *e, Track *k, const float *emb, float q) {
     }
     if (own && !k->crowded) return;     /* odd angle: trust the track */
     k->person = 0;
-    if (q >= 0.4f && g->n < FB_MAX_PEOPLE && g->next < 10000) {
+    if (q >= FB_CLEAR_FACE && k->sure >= FB_SURE_FACE && g->n < FB_MAX_PEOPLE && g->next < 10000) {
         Person *n = &g->p[g->n++];
         n->number = g->next++;
         n->n = 0;
@@ -499,6 +583,8 @@ static void judge(FbEngine *e, Track *k, const float *emb, float q, const FbPara
     if (q < 0.12f) return;
     ++k->embeds;
     if (p->view != FB_VIEW_FINAL) enroll(e, k, emb, q);
+    else for (int i = 0; i < g->n && !k->person; ++i)       /* somebody with a number has no letter */
+        if (person_similarity(&g->p[i], emb) >= 0.5f) k->person = g->p[i].number;
     for (int i = 0; i < g->n; ++i) {
         const float s = person_similarity(&g->p[i], emb);
         if (is_selected(p->faces, g->p[i].number)) { if (s > sel) { sel = s; who = g->p[i].number; } }
@@ -523,7 +609,10 @@ static void identify(FbEngine *e, int t, const FbParams *p, FbThreads *th) {
         for (int i = 0; i < e->ntracks; ++i)
             if (e->tracks[i].id == e->late[j].track_id) judge(e, &e->tracks[i], e->late[j].e, e->late[j].q, p);
     e->nlate = 0;
-    if (!(p->view != FB_VIEW_FINAL || nsel) || !e->ntracks) return;
+    const int everyone = p->view != FB_VIEW_FINAL || nsel;
+    int letters = 0;
+    for (int i = 0; i < e->ntracks; ++i) letters |= label_listed(e->faces_text, e->tracks[i].label);
+    if (!(everyone || letters) || !e->ntracks) return;
     if (!sface()) return;
 
     /* Pick the faces that need (re)checking, best view first. */
@@ -532,7 +621,7 @@ static void identify(FbEngine *e, int t, const FbParams *p, FbThreads *th) {
     for (int i = 0; i < e->ntracks; ++i) {
         Track *k = &e->tracks[i];
         k->quality = 0.0f;
-        if (k->face < 0) continue;
+        if (k->face < 0 || !(everyone || label_listed(e->faces_text, k->label))) continue;
         k->quality = face_quality(&e->g, &e->faces[k->face]);
         if (k->quality < 0.12f) continue;
         const int wait = k->crowded ? 1 : k->selected ? 4 : k->embeds < 6 ? 2 : 8;
@@ -570,6 +659,88 @@ static void identify(FbEngine *e, int t, const FbParams *p, FbThreads *th) {
         }
 }
 
+static int can_have_label(const FbEngine *e, const Track *k, int except, int t, Mark *q) {
+    if (k->face < 0 || !k->look_ok || (except && (k->clear || k->person))) return 0;
+    const Face *f = &e->faces[k->face];
+    *q = (Mark){.t = t, .lon = f->lon, .lat = f->lat, .h = f->h};
+    memcpy(q->look, k->look, sizeof q->look);
+    return 1;
+}
+
+/* Letters for what has no number. In "everyone except" mode a letter must never uncover a clear
+ * face, so it is dropped when one is seen or when the look changes abruptly. */
+static void label_tracks(FbEngine *e, int t, const FbParams *p) {
+    const int except = p->mode == FB_MODE_EXCEPT, setup = p->view != FB_VIEW_FINAL;
+    uint8_t taken[FB_MAX_LABEL + 1] = {0};
+    static const uint8_t none[FB_MAX_LABEL + 1];
+    int changed = 0, before[MAX_TRACKS];
+    if (!setup && !e->labels.n) return;
+    for (int i = 0; i < e->ntracks; ++i) {
+        Track *k = &e->tracks[i];
+        if (k->face < 0) continue;
+        k->quality = face_quality(&e->g, &e->faces[k->face]);
+        if (k->quality >= FB_CLEAR_FACE && k->sure >= FB_SURE_FACE) k->clear = 1;
+        const int had = k->look_ok, s = k->patch_ok[0] ? 0 : 1;
+        uint8_t look[LOOK_N * LOOK_N];
+        k->look_ok = k->patch_ok[s];
+        if (k->look_ok) look_from_patch(k->patch[s], look);
+        if (except && (k->clear || k->person || !k->look_ok || (had && look_similarity(look, k->look) < 0.4f))) k->label = 0;
+        if (k->look_ok) memcpy(k->look, look, sizeof look);
+    }
+    /* The choice must not depend on which letters are listed: the final video has to follow the
+     * Setup view. Repeat what was recorded for this very frame, then the closest pairs of track
+     * and trail go first. */
+    if (!setup) {
+        int id[MAX_TRACKS];
+        for (int i = 0; i < e->ntracks; ++i) {
+            Mark q;
+            id[i] = can_have_label(e, &e->tracks[i], except, t, &q) ? labels_recorded(&e->g, &e->labels, &q) : -1;
+        }
+        for (int i = 0; i < e->ntracks; ++i)
+            for (int j = 0; j < e->ntracks; ++j)
+                if (id[j] >= 0 && (i == j || (id[j] && e->tracks[i].label == id[j]))) e->tracks[i].label = 0;
+        for (int i = 0; i < e->ntracks; ++i) if (id[i] > 0) e->tracks[i].label = id[i];
+    }
+    for (int i = 0; i < e->ntracks; ++i) { before[i] = e->tracks[i].label; taken[before[i]] = 1; }
+    taken[0] = 0;
+    for (;;) {
+        float best = 1e8f, d;
+        Track *to = NULL;
+        int id = 0;
+        for (int i = 0; i < e->ntracks; ++i) {
+            Track *k = &e->tracks[i];
+            Mark q;
+            if (k->label || !can_have_label(e, k, except, t, &q)) continue;
+            const int l = labels_find(&e->g, &e->labels, &q, taken, &d);
+            if (l && d < best) { best = d; to = k; id = l; }
+        }
+        if (!to) break;
+        to->label = id;
+        taken[id] = 1;
+    }
+    for (int i = 0; setup && i < e->ntracks; ++i) {
+        Track *k = &e->tracks[i];
+        Mark q;
+        float d;
+        /* In the final video it may not be known that this is somebody with a number. */
+        if (except && k->person && !k->clear && can_have_label(e, k, 0, t, &q) && labels_find(&e->g, &e->labels, &q, none, &d))
+            labels_mark(&e->g, &e->labels, &q, -1, 1, &changed);
+        if (!can_have_label(e, k, except, t, &q)) continue;
+        /* A track that runs into another letter's trail shows that both are one thing. */
+        const int old = k->label, id = old ? labels_find(&e->g, &e->labels, &q, taken, &d) : 0;
+        if (id) {
+            const int a = label_listed(e->faces_text, old), b = label_listed(e->faces_text, id);
+            const int keep_old = a != b ? a : old < id;
+            k->label = keep_old ? old : id;
+            labels_merge(&e->labels, keep_old ? id : old, k->label);
+            changed = 1;
+        }
+        if (!k->person || !except) k->label = labels_mark(&e->g, &e->labels, &q, k->label, k->label != before[i], &changed);
+        if (k->label) taken[k->label] = 1;
+    }
+    if (changed) remember(e);
+}
+
 /* ---- frame ---- */
 
 static char *copy_text(const char *s) {
@@ -601,6 +772,8 @@ int fb_engine_render(FbEngine *e, const FbImage *src, const FbImage *dst, double
      * export delivers frames slightly out of order, which is not a jump. */
     if (abs(t - e->t) > 12) e->ntracks = 0;
     e->t = t;
+    if (e->sensitivity != p->sensitivity) e->nrejects = 0;
+    e->sensitivity = p->sensitivity;
     if (!e->faces_text || strcmp(e->faces_text, list) != 0 || e->mode != p->mode || e->strict_i != (int)clampf(p->strictness, 0.0f, 100.0f)) {
         free(e->faces_text);
         e->faces_text = copy_text(list);
@@ -625,10 +798,11 @@ int fb_engine_render(FbEngine *e, const FbImage *src, const FbImage *dst, double
     pair_eyes(e);
     if (g.eyes == 2) th->run(th, stereo_task, e, e->nfaces);
     check_cut(e, t, src);
-    update_tracks(e, t, p);
+    update_tracks(e, t, p, th);
     t1 = fb_now_ms(); e->stats.track_ms = t1 - t0; t0 = t1;
 
     identify(e, t, p, th);
+    label_tracks(e, t, p);
     t1 = fb_now_ms(); e->stats.identify_ms = t1 - t0; t0 = t1;
 
     /* Decide what to blur. */
@@ -648,7 +822,10 @@ int fb_engine_render(FbEngine *e, const FbImage *src, const FbImage *dst, double
         for (int i = 0; i < e->ntracks; ++i) {
             Track *k = &e->tracks[i];
             if (k->lost > p->hold) continue;
-            int blur = p->mode == FB_MODE_EXCEPT ? !k->selected : k->selected;
+            /* A letter waits for the first recognition, in case this is somebody with a number. */
+            const int listed = k->selected || (label_listed(list, k->label) &&
+                                               (p->mode == FB_MODE_ONLY || k->embeds || k->quality < 0.12f));
+            int blur = p->mode == FB_MODE_EXCEPT ? !listed : listed;
             if (p->zone == FB_ZONE_KEEP) {
                 float u, v;
                 to_local(&g, zx, zy, k->now.lon, k->now.lat, &u, &v);
@@ -669,7 +846,8 @@ int fb_engine_render(FbEngine *e, const FbImage *src, const FbImage *dst, double
             if (blur) nblur = nall;
             FbFaceInfo *q = &e->info[e->ninfo++];
             *q = (FbFaceInfo){k->now.lon, k->now.lat, k->now.disp, W, H, k->now.roll, k->now.score,
-                              k->similarity, k->id, k->selected ? k->sel_person : k->person, blur};
+                              k->similarity, k->id, k->selected ? k->sel_person : k->person, blur, 0};
+            if (!q->person || (!k->selected && listed)) { q->person = 0; q->label = k->label; }
         }
     /* A visible face keeps its own pixels, unless a blurred face is clearly in front of it. */
     for (int i = 0; i < nblur; ++i)
@@ -711,6 +889,7 @@ int fb_engine_render(FbEngine *e, const FbImage *src, const FbImage *dst, double
             char text[24];
             FbColor c = q->blurred ? red : green;
             if (q->person) snprintf(text, sizeof text, "%d", q->person);
+            else if (q->label) { label_name(q->label, text); if (!label_listed(list, q->label)) c = amber; }
             else { snprintf(text, sizeof text, "?"); c = amber; }
             draw_ring(&g, dst, q->lon, q->lat, q->disparity, 0.5f * q->w * cover, 0.5f * q->h * cover, q->roll, c);
             draw_label(&g, dst, q->lon, q->lat + 0.5f * q->h * cover, q->disparity, fmaxf(0.4f * q->h, min_size), text, c);
@@ -741,6 +920,9 @@ void fb_engine_set_memory(FbEngine *e, const char *text) {
     /* Numbers are never reused, so a cleared memory cannot make an old "keep 1"
      * apply to somebody else. */
     if (e->gallery.next < next) e->gallery.next = next;
+    const int next_label = e->labels.next;
+    labels_parse(&e->labels, text);
+    if (e->labels.next < next_label) e->labels.next = next_label;
     if (!*text) remember(e);
     else {
         free(e->memory);
@@ -772,6 +954,7 @@ FbEngine *fb_engine_create(void) {
     e->ren = renderer_create();
     if (!e->det || !e->ren) { fb_engine_free(e); return NULL; }
     gallery_reset(&e->gallery);
+    labels_reset(&e->labels);
     return e;
 }
 
