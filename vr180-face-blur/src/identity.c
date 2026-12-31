@@ -54,27 +54,20 @@ float face_quality(const Geom *g, const Face *f) {
     return size * pose * score;
 }
 
-float face_embed(const FbSface *net, const FbImage *src, const Geom *g, const Face *f,
-                 float out[FB_EMBED_DIM], void *scratch) {
+float face_crop(const FbImage *src, const Geom *g, const Face *f, uint8_t *crop) {
     const int e = best_eye(f);
     const EyeFace *q = &f->eye[e];
     float ar, ai, br, bi;
     fit(q, &ar, &ai, &br, &bi);
     /* Crop pixel i samples template coordinate i, while sample_patch uses i + 0.5. */
     PatchMap m = {br - 0.5f * (ar + ai), bi - 0.5f * (ai - ar), ar, ai, ai, -ar};
-    float *rgb = malloc(sizeof(float) * 112 * 112 * 3);
-    uint8_t *crop = malloc(112 * 112 * 3);
-    float quality = 0.0f;
-    if (rgb && crop) {
-        sample_patch(src, g, e, q->lon, q->lat, &m, 112, rgb,
-                     src->depth == 8 ? 1.0f : (src->depth == 16 ? 1.0f / 257.0f : 255.0f));
-        for (int i = 0; i < 112 * 112 * 3; ++i) crop[i] = (uint8_t)clampf(rgb[i] + 0.5f, 0.0f, 255.0f);
-        fb_sface_run(net, crop, out, scratch);
-        quality = face_quality(g, f);
-    }
+    float *rgb = malloc(sizeof(float) * FB_CROP_BYTES);
+    if (!rgb) return 0.0f;
+    sample_patch(src, g, e, q->lon, q->lat, &m, 112, rgb,
+                 src->depth == 8 ? 1.0f : (src->depth == 16 ? 1.0f / 257.0f : 255.0f));
+    for (int i = 0; i < FB_CROP_BYTES; ++i) crop[i] = (uint8_t)clampf(rgb[i] + 0.5f, 0.0f, 255.0f);
     free(rgb);
-    free(crop);
-    return quality;
+    return face_quality(g, f);
 }
 
 /* ---- people ---- */

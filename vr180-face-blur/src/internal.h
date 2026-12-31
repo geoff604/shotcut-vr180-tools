@@ -54,7 +54,8 @@ void detector_free(Detector *d);
 /* Copies src to dst (when different) and prepares the reduced detection views. */
 int  detector_prepare(Detector *d, const Geom *g, const FbImage *src, const FbImage *dst,
                       int detail, FbThreads *th);
-int  detector_run(Detector *d, const FbYunet *net, FbThreads *th);
+/* extra(arg, i, thread) for i in [0, nextra) runs alongside the detection tiles. */
+int  detector_run(Detector *d, const FbYunet *net, FbThreads *th, FbTask extra, void *arg, int nextra);
 int  detector_faces(const Detector *d, int eye, const EyeFace **out);
 /* Brightness patch around a face, zero mean and unit norm. Returns 0 if it has no texture. */
 #define PATCH_N 16
@@ -98,8 +99,8 @@ void  gallery_parse(Gallery *g, const char *text);
 char *gallery_format(const Gallery *g);         /* malloc'ed */
 float person_similarity(const Person *p, const float *e);
 void  person_add(Person *p, const float *e);
-/* Aligned recognition crop -> embedding. Returns quality 0..1 (0 = unusable). */
-float face_embed(const FbSface *net, const FbImage *src, const Geom *g, const Face *f,
-                 float out[FB_EMBED_DIM], void *scratch);
+/* Aligned 112x112 RGB recognition crop. Returns quality 0..1 (0 = unusable). */
+#define FB_CROP_BYTES (112 * 112 * 3)
+float face_crop(const FbImage *src, const Geom *g, const Face *f, uint8_t *crop);
 float face_quality(const Geom *g, const Face *f);
 #endif

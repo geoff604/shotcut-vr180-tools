@@ -8,7 +8,7 @@
 #include <stdlib.h>
 
 const FbKernels fb_kernels_base = {
-    "base", k_pointwise, k_depthwise, k_activate, k_maxpool, k_add_upsampled,
+    "base", k_pointwise, k_pointwise_q8, k_conv3, k_depthwise, k_activate, k_maxpool, k_add_upsampled,
     k_mask, k_cut, k_blend_u8, k_blend_u16, k_blend_f32
 };
 

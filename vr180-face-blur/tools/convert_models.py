@@ -10,8 +10,10 @@ The converted files are committed, so this is only needed to reproduce or update
 yunet.fbw : float32 weights. The four 1x1 prediction heads per level (cls 1, box 4,
             obj 1, landmarks 10) are merged into one 16-channel head.
 sface.fbw : int8 weights with one float32 scale per output channel (4x smaller).
-            Batch norms are folded into the neighbouring convolutions.
-Pointwise weights are stored [out][in], depthwise [channel][9].
+            Batch norms are folded into the neighbouring convolutions. Pointwise and
+            fully connected weights are stored in the order the kernels read them:
+            panels of 16 outputs, each [in][16].
+Other pointwise weights are stored [out][in], depthwise ones [channel][9].
 """
 import sys
 import numpy as np
@@ -66,6 +68,9 @@ def convert_sface(src, dst):
         s[s == 0] = 1.0
         return s.astype(np.float32), np.clip(np.rint(m / s[:, None]), -127, 127).astype(np.int8)
 
+    def panels(q):
+        return q.reshape(-1, 16, q.shape[1]).transpose(0, 2, 1).ravel()
+
     i = 2
     while nodes[i].op_type == "Conv":
         conv, norm, prelu = nodes[i:i + 3]
@@ -74,7 +79,7 @@ def convert_sface(src, dst):
         k = k.reshape(k.shape[0], -1) * s[:, None]
         scale, q = quant(k)
         f32 += [scale, b, w[prelu.input[1]].ravel()]
-        i8.append(q.ravel())
+        i8.append(panels(q) if k.shape[1] not in (9, 27) else q.ravel())
         i += 3
     s1, b1 = bn(nodes[i])
     gemm = next(n for n in nodes if n.op_type == "Gemm")
@@ -84,10 +89,10 @@ def convert_sface(src, dst):
     fc = (fc * s1[None, :, None] * s2[:, None, None]).transpose(0, 2, 1).reshape(128, -1)  # NHWC order
     scale, q = quant(fc)
     f32 += [scale, bias]
-    i8.append(q.ravel())
+    i8.append(panels(q))
     f = np.concatenate(f32).astype("<f4")
     q = np.concatenate(i8)
-    open(dst, "wb").write(b"FBWSFA01" + np.array([f.size, q.size], "<u4").tobytes() + f.tobytes() + q.tobytes())
+    open(dst, "wb").write(b"FBWSFA02" + np.array([f.size, q.size], "<u4").tobytes() + f.tobytes() + q.tobytes())
     print(dst, f.size, "floats", q.size, "int8")
 
 

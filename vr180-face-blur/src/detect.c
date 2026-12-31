@@ -14,7 +14,10 @@
 #include <emmintrin.h>
 #endif
 
-enum { MAX_TILES = 96, MAX_RAW = 512, OVERLAP = 64, TILE = 448 };
+enum { MAX_TILES = 96, MAX_RAW = 512, OVERLAP = 48 };
+#ifndef TILE
+#define TILE 448
+#endif
 
 typedef struct View {
     int eye, w, h, cap;
@@ -42,7 +45,9 @@ struct Detector {
     int nface[2];
     const FbImage *src, *dst;       /* valid during detector_prepare */
     const FbYunet *net;
-    int failed;
+    FbTask extra;                   /* other work sharing the detection threads */
+    void *extra_arg;
+    int nextra, failed;
 };
 
 void geom_init(Geom *g, int w, int h, int layout) {
@@ -242,6 +247,11 @@ static void add_tiles(Detector *d, const View *v, int split, float max_size) {
         }
 }
 
+static int by_area(const void *a, const void *b) {
+    const Tile *x = a, *y = b;
+    return y->w * y->h - x->w * x->h;
+}
+
 static int configure(Detector *d, const Geom *g, int detail) {
     static const int kWidth[FB_DETAIL_COUNT] = {768, 1280, 1920};
     if (d->ready && d->detail == detail && !memcmp(&d->g, g, sizeof *g)) return 0;
@@ -290,48 +300,58 @@ static int configure(Detector *d, const Geom *g, int detail) {
             add_tiles(d, p, 0, 1e9f);
         }
     }
+    qsort(d->tiles, d->ntiles, sizeof *d->tiles, by_area);     /* big jobs first balances the threads */
     d->ready = 1;
     return 0;
 }
 
 enum { BAND = 16 };
 
+static void copy_rows(const Detector *d, int y0, int y1) {
+    const size_t n = (size_t)d->src->w * d->src->ncomp * (d->src->depth / 8);
+    for (int y = y0; y < y1; ++y)
+        copy_row((char *)d->dst->base + y * d->dst->stride, (const char *)d->src->base + y * d->src->stride, n);
+#if defined(__x86_64__)
+    _mm_sfence();
+#endif
+}
+
+/* Source row at the top edge of a main view row. */
+static int band_start(const Detector *d, int row) {
+    const View *v = &d->main[0];
+    return clampi((int)lrintf(geom_y(&d->g, (0.5f * v->h - row) * v->k) + 0.5f), 0, d->g.h);
+}
+
+/* Copying and sampling share one pass, so large frames are read from memory only once. */
 static void prepare_task(void *arg, int i, int thread) {
     (void)thread;
     Detector *d = arg;
-    if (d->dst) {
-        int nb = (d->g.h + BAND - 1) / BAND;
-        if (i < nb) {
-            size_t n = (size_t)d->src->w * d->src->ncomp * (d->src->depth / 8);
-            for (int y = i * BAND; y < (i + 1) * BAND && y < d->g.h; ++y)
-                copy_row((char *)d->dst->base + y * d->dst->stride,
-                         (const char *)d->src->base + y * d->src->stride, n);
-#if defined(__x86_64__)
-            _mm_sfence();
-#endif
-            return;
-        }
-        i -= nb;
-    }
-    for (int e = 0; e < d->g.eyes; ++e) {
-        const View *v = &d->main[e];
-        int nb = v->h / BAND;
-        if (i < nb) {
-            for (int y = i * BAND; y < (i + 1) * BAND; ++y) main_row(d, v, y);
+    const int mh = d->main[0].h, nb = mh / BAND;
+    if (i < nb) {
+        if (d->dst) copy_rows(d, band_start(d, i * BAND), band_start(d, (i + 1) * BAND));
+        for (int e = 0; e < d->g.eyes; ++e) {
+            for (int y = i * BAND; y < (i + 1) * BAND; ++y) main_row(d, &d->main[e], y);
             if (d->has_coarse)
-                for (int y = i * BAND / 4; y < (i + 1) * BAND / 4; ++y) coarse_row(v, &d->coarse[e], y);
-            return;
+                for (int y = i * BAND / 4; y < (i + 1) * BAND / 4; ++y) coarse_row(&d->main[e], &d->coarse[e], y);
         }
-        i -= nb;
+        return;
     }
+    i -= nb;
     for (int k = 0; k < d->npolar; ++k) {
         const View *v = &d->polar[k];
-        int nb = v->h / BAND;
-        if (i < nb) {
+        const int n = v->h / BAND;
+        if (i < n) {
             for (int y = i * BAND; y < (i + 1) * BAND; ++y) polar_row(d, v, y);
             return;
         }
-        i -= nb;
+        i -= n;
+    }
+    /* rows above and below the main view */
+    const int top = band_start(d, 0), nt = (top + BAND - 1) / BAND;
+    if (i < nt) copy_rows(d, i * BAND, clampi((i + 1) * BAND, 0, top));
+    else {
+        const int y = band_start(d, mh) + (i - nt) * BAND;
+        copy_rows(d, y, clampi(y + BAND, 0, d->g.h));
     }
 }
 
@@ -340,9 +360,9 @@ int detector_prepare(Detector *d, const Geom *g, const FbImage *src, const FbIma
     if (configure(d, g, detail)) return -1;
     d->src = src;
     d->dst = dst->base != src->base ? dst : NULL;
-    int n = d->dst ? (g->h + BAND - 1) / BAND : 0;
-    for (int e = 0; e < g->eyes; ++e) n += d->main[e].h / BAND;
+    int n = d->main[0].h / BAND;
     for (int k = 0; k < d->npolar; ++k) n += d->polar[k].h / BAND;
+    if (d->dst) n += (band_start(d, 0) + BAND - 1) / BAND + (g->h - band_start(d, d->main[0].h) + BAND - 1) / BAND;
     th->run(th, prepare_task, d, n);
     d->src = d->dst = NULL;
     return 0;
@@ -361,6 +381,8 @@ static void view_to_sphere(const Geom *g, const View *v, float x, float y, float
 
 static void detect_task(void *arg, int i, int thread) {
     Detector *d = arg;
+    if (i < d->nextra) { d->extra(d->extra_arg, i, thread); return; }
+    i -= d->nextra;
     Tile *t = &d->tiles[i];
     size_t need = fb_yunet_scratch(t->w, t->h);
     t->n = 0;
@@ -390,11 +412,14 @@ static int overlaps(const Geom *g, const EyeFace *a, const EyeFace *b) {
     return in > 0.35f * (aa + ab - in) || in > 0.7f * fminf(aa, ab);
 }
 
-int detector_run(Detector *d, const FbYunet *net, FbThreads *th) {
+int detector_run(Detector *d, const FbYunet *net, FbThreads *th, FbTask extra, void *arg, int nextra) {
     const Geom *g = &d->g;
     d->net = net;
     d->failed = 0;
-    th->run(th, detect_task, d, d->ntiles);
+    d->extra = extra;
+    d->extra_arg = arg;
+    d->nextra = nextra;
+    th->run(th, detect_task, d, d->ntiles + nextra);
     if (d->failed) return -1;
     enum { CAND = 4096 };
     static const float kEdge = 2.0f;

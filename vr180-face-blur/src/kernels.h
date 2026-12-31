@@ -11,6 +11,12 @@ typedef struct FbKernels {
     /* 1x1 convolution of n pixels. w: panels of 16 outputs, each [ic][16]. */
     void (*pointwise)(const float *in, int n, int ic, int oc, const float *w,
                       const float *bias, float *out);
+    /* Same with int8 weights and a scale per output. tmp holds ic * 16 floats. */
+    void (*pointwise_q8)(const float *in, int n, int ic, int oc, const int8_t *w, const float *scale,
+                         const float *bias, float *out, float *tmp);
+    /* 3x3 convolution of n pixels from interleaved RGB rows; r[i] point left of the first centre. */
+    void (*conv3)(const float *const r[3], int n, int stride, int oc, const float *w,
+                  const float *bias, float *out);
     /* 3x3 depthwise row. r[i] point at the pixel left of the first centre pixel.
        w: [9][c]. slope: PReLU slopes, or NULL for ReLU, act = 0 for no activation. */
     void (*depthwise)(const float *const r[3], int n, int c, int stride, const float *w,

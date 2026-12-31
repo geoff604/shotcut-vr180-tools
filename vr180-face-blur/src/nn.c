@@ -3,7 +3,8 @@
  *
  * Purpose-built inference: both networks consist only of 3x3, depthwise 3x3 and
  * 1x1 convolutions, so each block is streamed row by row through a three-row ring
- * buffer. Working sets stay inside L2 and nothing is allocated per call.
+ * buffer, and consecutive blocks pull rows from each other. Intermediate maps are
+ * never stored, working sets stay inside L2, and nothing is allocated per call.
  */
 #include "nn.h"
 #include "kernels.h"
@@ -37,6 +38,8 @@ void fb_aligned_free(void *p) {
 typedef struct Conv {   /* packed weights + bias (+ PReLU slopes) */
     int ic, oc;
     float *w, *b, *slope;
+    const int8_t *q;                    /* SFace pointwise: int8 weights, used in place, */
+    const float *scale;                 /* and their scales */
 } Conv;
 
 typedef struct Arena { float *p; } Arena;
@@ -54,6 +57,14 @@ static void pack_pointwise(const float *src, int oc, int ic, float *dst) {
             for (int k = 0; k < 16; ++k) *dst++ = src[(size_t)(p + k) * ic + i];
 }
 
+/* [oc][channel][ky][kx] with input channels in the given order -> panels, taps [ky][kx][RGB] */
+static void pack_conv3(const float *src, int oc, const int order[3], float *dst) {
+    for (int p = 0; p < oc; p += 16)
+        for (int t = 0; t < 9; ++t)
+            for (int c = 0; c < 3; ++c)
+                for (int k = 0; k < 16; ++k) *dst++ = src[(size_t)(p + k) * 27 + order[c] * 9 + t];
+}
+
 /* [c][9] -> [9][c] */
 static void pack_depthwise(const float *src, int c, float *dst) {
     for (int t = 0; t < 9; ++t)
@@ -67,14 +78,14 @@ static const int kYnIn[YN_BLOCKS]  = {16, 16, 16, 32, 32, 64, 64, 64, 64, 64, 64
 static const int kYnOut[YN_BLOCKS] = {16, 16, 32, 32, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64};
 
 struct FbYunet {
-    Conv stem;                            /* 3x3x3 -> 16, stride 2, as a 27-input pointwise */
+    Conv stem;                            /* 3x3x3 -> 16, stride 2 */
     Conv pw[YN_BLOCKS], dw[YN_BLOCKS];
     Conv hpw[YN_HEADS], hdw[YN_HEADS];
     float *mem;
 };
 
 static Conv read_pw(Arena *a, const float **s, int ic, int oc) {
-    Conv c = {ic, oc, take(a, (size_t)ic * oc), take(a, oc), NULL};
+    Conv c = {ic, oc, take(a, (size_t)ic * oc), take(a, oc), NULL, NULL, NULL};
     pack_pointwise(*s, oc, ic, c.w);
     *s += (size_t)ic * oc;
     memcpy(c.b, *s, sizeof(float) * oc);
@@ -83,7 +94,7 @@ static Conv read_pw(Arena *a, const float **s, int ic, int oc) {
 }
 
 static Conv read_dw(Arena *a, const float **s, int ch) {
-    Conv c = {ch, ch, take(a, (size_t)ch * 9), take(a, ch), NULL};
+    Conv c = {ch, ch, take(a, (size_t)ch * 9), take(a, ch), NULL, NULL, NULL};
     pack_depthwise(*s, ch, c.w);
     *s += (size_t)ch * 9;
     memcpy(c.b, *s, sizeof(float) * ch);
@@ -100,7 +111,10 @@ FbYunet *fb_yunet_create(void) {
     if (!n->mem) { free(n); return NULL; }
     Arena a = {n->mem};
     const float *s = (const float *)(const void *)(fb_yunet_data + 8);
+    static const int kBgr[3] = {2, 1, 0};           /* the network expects B,G,R input */
+    const float *stem = s;
     n->stem = read_pw(&a, &s, 27, 16);
+    pack_conv3(stem, 16, kBgr, n->stem.w);
     for (int i = 0; i < YN_BLOCKS; ++i) {
         n->pw[i] = read_pw(&a, &s, kYnIn[i], kYnOut[i]);
         n->dw[i] = read_dw(&a, &s, kYnOut[i]);
@@ -119,76 +133,106 @@ void fb_yunet_free(FbYunet *n) {
     free(n);
 }
 
-/* First layer: gather 3x3x3 patches (stride 2, zero padding), convolve, ReLU. */
-static void stem_row(const FbKernels *K, const FbYunet *n, const uint8_t *img, ptrdiff_t stride,
-                     int w, int h, int y, float *patch, float *out) {
-    int ow = w / 2;
-    /* The kernel is stored [channel][3][3] and the network expects B,G,R order. */
-    for (int ky = 0; ky < 3; ++ky) {
-        int sy = 2 * y + ky - 1;
-        const uint8_t *row = (sy >= 0 && sy < h) ? img + sy * stride : NULL;
-        for (int x = 0; x < ow; ++x) {
-            float *p = patch + x * 27 + ky * 3;
-            for (int kx = 0; kx < 3; ++kx) {
-                int sx = 2 * x + kx - 1;
-                if (row && sx >= 0 && sx < w) {
-                    const uint8_t *q = row + sx * 3;
-                    p[kx] = q[2]; p[9 + kx] = q[1]; p[18 + kx] = q[0];
-                } else {
-                    p[kx] = p[9 + kx] = p[18 + kx] = 0.0f;
-                }
-            }
-        }
+/* One link of a chain: (source) -> pointwise -> depthwise 3x3 (-> ReLU) (-> 2x2 max pool).
+ * Rows are produced in order, on demand of the next link. */
+typedef struct Link {
+    const Conv *pw, *dw;
+    int w, h, act, pool;            /* size before pooling */
+    struct Link *prev;              /* row source: previous link, or */
+    const float *in;                /* a stored map, or */
+    const struct Stem *stem;        /* the image */
+    float *ring[3], *zero, *row, *prow[2];
+    int have;                       /* pointwise rows computed so far */
+} Link;
+
+typedef struct Stem { const FbYunet *n; const uint8_t *img; ptrdiff_t stride; int w, h; float *rows[3]; int at[3]; } Stem;
+
+/* 8-bit RGB row -> float, with one zero pixel at each end. Consecutive rows share one. */
+static const float *stem_input(Stem *s, int y) {
+    float *o = s->rows[(y + 3) % 3] ;
+    if (s->at[(y + 3) % 3] == y) return o;
+    s->at[(y + 3) % 3] = y;
+    const int n = s->w * 3;
+    if (y < 0 || y >= s->h) {
+        memset(o, 0, sizeof(float) * (n + 6));
+        return o;
     }
-    K->pointwise(patch, ow, 27, 16, n->stem.w, n->stem.b, out);
-    K->activate(out, ow, 16, NULL);
+    const uint8_t *p = s->img + y * s->stride;
+    o[0] = o[1] = o[2] = o[n + 3] = o[n + 4] = o[n + 5] = 0.0f;
+    for (int i = 0; i < n; ++i) o[i + 3] = p[i];
+    return o;
 }
 
-typedef struct StemSrc { const FbYunet *n; const uint8_t *img; ptrdiff_t stride; int w, h; float *patch, *row; } StemSrc;
+static void link_row(const FbKernels *K, Link *l, int y, float *out);
 
-/* pointwise -> depthwise 3x3 (-> ReLU) (-> 2x2 max pool). in may come from the stem. */
-static void dp_block(const FbKernels *K, const float *in, const StemSrc *stem, int w, int h,
-                     const Conv *pw, const Conv *dw, int act, int pool, float *out, float *tmp) {
+static const float *source_row(const FbKernels *K, Link *l, int y) {
+    if (l->in) return l->in + (size_t)y * l->w * l->pw->ic;
+    if (l->prev) {
+        link_row(K, l->prev, y, l->row);
+    } else {
+        Stem *s = (Stem *)l->stem;
+        const float *r[3];
+        for (int i = 0; i < 3; ++i) r[i] = stem_input(s, 2 * y - 1 + i);
+        K->conv3(r, l->w, 2, 16, s->n->stem.w, s->n->stem.b, l->row);
+        K->activate(l->row, l->w, 16, NULL);
+    }
+    return l->row;
+}
+
+static void link_dw(const FbKernels *K, Link *l, int y, float *out) {
+    const int c = l->pw->oc, w = l->w, h = l->h;
+    for (; l->have <= y + 1 && l->have < h; ++l->have)
+        K->pointwise(source_row(K, l, l->have), w, l->pw->ic, c, l->pw->w, l->pw->b, l->ring[l->have % 3] + c);
+    const float *r[3] = {y > 0 ? l->ring[(y + 2) % 3] : l->zero, l->ring[y % 3],
+                         y + 1 < h ? l->ring[(y + 1) % 3] : l->zero};
+    K->depthwise(r, w, c, 1, l->dw->w, l->dw->b, NULL, l->act, out);
+}
+
+static void link_row(const FbKernels *K, Link *l, int y, float *out) {
+    if (!l->pool) { link_dw(K, l, y, out); return; }
+    link_dw(K, l, 2 * y, l->prow[0]);
+    link_dw(K, l, 2 * y + 1, l->prow[1]);
+    K->maxpool(l->prow[0], l->prow[1], l->w / 2, l->pw->oc, out);
+}
+
+static Link *link_init(Link *l, Arena *a, const Conv *pw, const Conv *dw, int w, int h, int act, int pool) {
     const int c = pw->oc;
-    const size_t rs = (size_t)(w + 2) * c;
-    float *ring[3], *zero, *prow[2];
-    for (int i = 0; i < 3; ++i) { ring[i] = tmp; tmp += rs; }
-    zero = tmp; tmp += rs;
-    prow[0] = tmp; tmp += (size_t)w * c;
-    prow[1] = tmp;
-    memset(zero, 0, rs * sizeof(float));
-    for (int i = 0; i < 3; ++i) {
-        memset(ring[i], 0, c * sizeof(float));
-        memset(ring[i] + (size_t)(w + 1) * c, 0, c * sizeof(float));
+    memset(l, 0, sizeof *l);
+    l->pw = pw; l->dw = dw; l->w = w; l->h = h; l->act = act; l->pool = pool;
+    for (int i = 0; i < 4; ++i) {
+        float *r = take(a, (size_t)(w + 2) * c);
+        memset(r, 0, sizeof(float) * c);
+        memset(r + (size_t)(w + 1) * c, 0, sizeof(float) * c);
+        if (i < 3) l->ring[i] = r; else l->zero = r;
     }
-    for (int y = -1; y < h; ++y) {
-        if (y + 1 < h) {
-            const float *src;
-            if (stem) {
-                stem_row(K, stem->n, stem->img, stem->stride, stem->w, stem->h, y + 1, stem->patch, stem->row);
-                src = stem->row;
-            } else {
-                src = in + (size_t)(y + 1) * w * pw->ic;
-            }
-            K->pointwise(src, w, pw->ic, c, pw->w, pw->b, ring[(y + 1) % 3] + c);
-        }
-        if (y < 0) continue;
-        const float *r[3] = {y > 0 ? ring[(y + 2) % 3] : zero, ring[y % 3],
-                             y + 1 < h ? ring[(y + 1) % 3] : zero};
-        float *dst = pool ? prow[y & 1] : out + (size_t)y * w * c;
-        K->depthwise(r, w, c, 1, dw->w, dw->b, NULL, act, dst);
-        if (pool && (y & 1))
-            K->maxpool(prow[0], prow[1], w / 2, c, out + (size_t)(y / 2) * (w / 2) * c);
+    memset(l->zero, 0, sizeof(float) * (w + 2) * c);
+    l->row = take(a, (size_t)w * pw->ic);
+    if (pool) for (int i = 0; i < 2; ++i) l->prow[i] = take(a, (size_t)w * c);
+    return l;
+}
+
+/* Runs the chain ending in l and stores its output map. */
+static void link_run(const FbKernels *K, Link *l, float *out) {
+    const int h = l->pool ? l->h / 2 : l->h;
+    const size_t rs = (size_t)(l->pool ? l->w / 2 : l->w) * l->pw->oc;
+    for (int y = 0; y < h; ++y) link_row(K, l, y, out + (size_t)y * rs);
+}
+
+/* Stored map -> n linked blocks starting at network block b -> stored map. */
+static void run_blocks(const FbKernels *K, const FbYunet *net, Arena a, int b, int n, const float *in, int w, int h, float *out) {
+    Link l[2];
+    for (int i = 0; i < n; ++i) {
+        link_init(&l[i], &a, &net->pw[b + i], &net->dw[b + i], w, h, 1, 0);
+        if (i) l[i].prev = &l[i - 1]; else l[i].in = in;
     }
+    link_run(K, &l[n - 1], out);
 }
 
 size_t fb_yunet_scratch(int w, int h) {
-    size_t px = (size_t)w * h;
-    size_t f = px / 16 * 16 * 2      /* s4 */
-             + px / 16 * 32 * 2 + px / 16 * 64
-             + px / 64 * 64 * 6 + px / 256 * 64 * 6 + px / 1024 * 64 * 6
-             + (size_t)(w / 2 + 2) * 64 * 8 + (size_t)w / 2 * (27 + 16) + 4096;
-    return f * sizeof(float);
+    const size_t px = (size_t)w * h;
+    return sizeof(float) * (px / 64 * 64 * 2 + px / 256 * 64 * 3 + px / 1024 * 64 * 3 + px / 64 * 16 + (size_t)w * 9 + 64 +
+                            (size_t)(w / 2 + 2) * 16 * 7 + (size_t)(w / 4 + 2) * (16 * 5 + 32 * 5 + 32 * 5 + 64 * 7) +
+                            (size_t)(w / 8 + 2) * 64 * 10 + 2048);
 }
 
 static inline float sigmoidf(float x) { return 1.0f / (1.0f + expf(-x)); }
@@ -198,53 +242,50 @@ int fb_yunet_run(const FbYunet *n, const uint8_t *img, ptrdiff_t stride, int w, 
     const FbKernels *K = fb_kernels();
     Arena a = {scratch};
     int count = 0;
-    float *tmp = take(&a, (size_t)(w / 2 + 2) * 64 * 8);
-    StemSrc stem = {n, img, stride, w, h, take(&a, (size_t)w / 2 * 27), take(&a, (size_t)w / 2 * 16)};
+    const int w8 = w / 8, h8 = h / 8, w16 = w / 16, h16 = h / 16, w32 = w / 32, h32 = h / 32;
+    float *p8 = take(&a, (size_t)w8 * h8 * 64), *f8 = take(&a, (size_t)w8 * h8 * 64);
+    float *p16 = take(&a, (size_t)w16 * h16 * 64), *f16 = take(&a, (size_t)w16 * h16 * 64);
+    float *q16 = take(&a, (size_t)w16 * h16 * 64);
+    float *p32 = take(&a, (size_t)w32 * h32 * 64), *f32 = take(&a, (size_t)w32 * h32 * 64);
+    float *q32 = take(&a, (size_t)w32 * h32 * 64);
+    float *head = take(&a, (size_t)w8 * h8 * 16);
 
-    const int w4 = w / 4, h4 = h / 4, w8 = w / 8, h8 = h / 8;
-    const int w16 = w / 16, h16 = h / 16, w32 = w / 32, h32 = h / 32;
-    float *s0 = take(&a, (size_t)w4 * h4 * 16);
-    dp_block(K, NULL, &stem, w / 2, h / 2, &n->pw[0], &n->dw[0], 1, 1, s0, tmp);
-    float *s1 = take(&a, (size_t)w4 * h4 * 16), *s2 = take(&a, (size_t)w4 * h4 * 32);
-    dp_block(K, s0, NULL, w4, h4, &n->pw[1], &n->dw[1], 1, 0, s1, tmp);
-    dp_block(K, s1, NULL, w4, h4, &n->pw[2], &n->dw[2], 1, 0, s2, tmp);
-    float *s3 = take(&a, (size_t)w4 * h4 * 32), *s4 = take(&a, (size_t)w8 * h8 * 64);
-    dp_block(K, s2, NULL, w4, h4, &n->pw[3], &n->dw[3], 1, 0, s3, tmp);
-    dp_block(K, s3, NULL, w4, h4, &n->pw[4], &n->dw[4], 1, 1, s4, tmp);
-    /* stride 8 features */
-    float *t8 = take(&a, (size_t)w8 * h8 * 64), *p8 = take(&a, (size_t)w8 * h8 * 64);
-    dp_block(K, s4, NULL, w8, h8, &n->pw[5], &n->dw[5], 1, 0, t8, tmp);
-    dp_block(K, t8, NULL, w8, h8, &n->pw[6], &n->dw[6], 1, 0, p8, tmp);
-    /* stride 16: pool p8 but keep it for the feature pyramid */
-    float *q = take(&a, (size_t)w16 * h16 * 64), *t16 = take(&a, (size_t)w16 * h16 * 64);
-    float *p16 = take(&a, (size_t)w16 * h16 * 64);
+    {   /* image to stride 8 in one pass */
+        Arena t = a;
+        Stem stem = {n, img, stride, w, h, {0}, {-9, -9, -9}};
+        for (int i = 0; i < 3; ++i) stem.rows[i] = take(&t, (size_t)w * 3 + 6);
+        Link l[7];
+        for (int i = 0; i < 7; ++i) {
+            const int d = i == 0 ? 2 : (i < 5 ? 4 : 8);
+            link_init(&l[i], &t, &n->pw[i], &n->dw[i], w / d, h / d, 1, i == 0 || i == 4);
+            if (i) l[i].prev = &l[i - 1]; else l[i].stem = &stem;
+        }
+        link_run(K, &l[6], p8);
+    }
     for (int y = 0; y < h16; ++y)
         K->maxpool(p8 + (size_t)(2 * y) * w8 * 64, p8 + (size_t)(2 * y + 1) * w8 * 64, w16, 64,
-                   q + (size_t)y * w16 * 64);
-    dp_block(K, q, NULL, w16, h16, &n->pw[7], &n->dw[7], 1, 0, t16, tmp);
-    dp_block(K, t16, NULL, w16, h16, &n->pw[8], &n->dw[8], 1, 0, p16, tmp);
-    float *q32 = take(&a, (size_t)w32 * h32 * 64), *t32 = take(&a, (size_t)w32 * h32 * 64);
-    float *p32 = take(&a, (size_t)w32 * h32 * 64), *f32 = take(&a, (size_t)w32 * h32 * 64);
+                   q16 + (size_t)y * w16 * 64);
+    run_blocks(K, n, a, 7, 2, q16, w16, h16, p16);
     for (int y = 0; y < h32; ++y)
         K->maxpool(p16 + (size_t)(2 * y) * w16 * 64, p16 + (size_t)(2 * y + 1) * w16 * 64, w32, 64,
                    q32 + (size_t)y * w32 * 64);
-    dp_block(K, q32, NULL, w32, h32, &n->pw[9], &n->dw[9], 1, 0, t32, tmp);
-    dp_block(K, t32, NULL, w32, h32, &n->pw[10], &n->dw[10], 1, 0, p32, tmp);
-    /* top-down pyramid */
-    dp_block(K, p32, NULL, w32, h32, &n->pw[11], &n->dw[11], 1, 0, f32, tmp);
+    run_blocks(K, n, a, 9, 2, q32, w32, h32, p32);
+    /* top-down feature pyramid */
+    run_blocks(K, n, a, 11, 1, p32, w32, h32, f32);
     for (int y = 0; y < h16; ++y)
         K->add_upsampled(f32 + (size_t)(y / 2) * w32 * 64, w16, 64, p16 + (size_t)y * w16 * 64);
-    float *f16 = q, *f8 = t8;
-    dp_block(K, p16, NULL, w16, h16, &n->pw[12], &n->dw[12], 1, 0, f16, tmp);
+    run_blocks(K, n, a, 12, 1, p16, w16, h16, f16);
     for (int y = 0; y < h8; ++y)
         K->add_upsampled(f16 + (size_t)(y / 2) * w16 * 64, w8, 64, p8 + (size_t)y * w8 * 64);
-    dp_block(K, p8, NULL, w8, h8, &n->pw[13], &n->dw[13], 1, 0, f8, tmp);
+    run_blocks(K, n, a, 13, 1, p8, w8, h8, f8);
 
     const float *feat[3] = {f8, f16, f32};
-    float *head = s4; /* no longer needed; large enough for every level */
     for (int l = 0; l < 3; ++l) {
         const int st = 8 << l, gw = w / st, gh = h / st;
-        dp_block(K, feat[l], NULL, gw, gh, &n->hpw[l], &n->hdw[l], 0, 0, head, tmp);
+        Arena t = a;
+        Link hl;
+        link_init(&hl, &t, &n->hpw[l], &n->hdw[l], gw, gh, 0, 0)->in = feat[l];
+        link_run(K, &hl, head);
         const float *p = head;
         /* score = sqrt(sig(cls) * sig(obj)) can only pass if both logits are large enough */
         float t2 = min_score * min_score;
@@ -282,50 +323,54 @@ struct FbSface {
     float *mem;
 };
 
-typedef struct SfRead { const float *f; const int8_t *q; Arena a; float *tmp; } SfRead;
+typedef struct SfRead { const float *f; const int8_t *q; Arena a; } SfRead;
 
-static Conv sf_conv(SfRead *r, int ic, int oc, int depthwise, int prelu) {
-    int per = depthwise ? 9 : ic;
-    Conv c = {ic, oc, take(&r->a, (size_t)per * oc), take(&r->a, oc), NULL};
-    const float *scale = r->f;
-    for (int o = 0; o < oc; ++o)
-        for (int i = 0; i < per; ++i) r->tmp[(size_t)o * per + i] = scale[o] * r->q[(size_t)o * per + i];
-    if (depthwise) pack_depthwise(r->tmp, oc, c.w);
-    else           pack_pointwise(r->tmp, oc, per, c.w);
-    memcpy(c.b, r->f + oc, sizeof(float) * oc);
-    r->f += 2 * oc;
-    r->q += (size_t)per * oc;
-    if (prelu) {
-        c.slope = take(&r->a, oc);
-        memcpy(c.slope, r->f, sizeof(float) * oc);
-        r->f += oc;
+static float *copy_floats(SfRead *r, int n) {
+    float *d = take(&r->a, n);
+    memcpy(d, r->f, sizeof(float) * n);
+    r->f += n;
+    return d;
+}
+
+/* taps = 9: depthwise, 27: first layer (both expanded to float); otherwise pointwise. */
+static Conv sf_conv(SfRead *r, int ic, int oc, int taps, int prelu) {
+    static const int kRgb[3] = {0, 1, 2};
+    Conv c = {ic, oc, NULL, NULL, NULL, r->q, copy_floats(r, oc)};
+    c.b = copy_floats(r, oc);
+    if (taps) {
+        float t[27 * 1024];
+        for (int o = 0; o < oc; ++o)
+            for (int i = 0; i < taps; ++i) t[o * taps + i] = c.scale[o] * r->q[o * taps + i];
+        c.w = take(&r->a, (size_t)taps * oc);
+        if (taps == 9) pack_depthwise(t, oc, c.w);
+        else           pack_conv3(t, oc, kRgb, c.w);
     }
+    r->q += (size_t)(taps ? taps : ic) * oc;
+    if (prelu) c.slope = copy_floats(r, oc);
     return c;
 }
 
 FbSface *fb_sface_create(void) {
     uint32_t cnt[2];
-    if (fb_sface_end - fb_sface_data < 16 || memcmp(fb_sface_data, "FBWSFA01", 8) != 0) return NULL;
+    if (fb_sface_end - fb_sface_data < 16 || memcmp(fb_sface_data, "FBWSFA02", 8) != 0) return NULL;
     memcpy(cnt, fb_sface_data + 8, sizeof cnt);
     if ((size_t)(fb_sface_end - fb_sface_data) != 16 + (size_t)cnt[0] * 4 + cnt[1]) return NULL;
     FbSface *n = calloc(1, sizeof *n);
     if (!n) return NULL;
-    n->mem = fb_aligned_alloc(((size_t)cnt[0] + cnt[1]) * 4 + 256 * 64);
+    n->mem = fb_aligned_alloc(((size_t)cnt[0] + 9 * 8192) * sizeof(float) + 256 * 64);
+    if (!n->mem) { free(n); return NULL; }
     SfRead r = {(const float *)(const void *)(fb_sface_data + 16),
-                (const int8_t *)fb_sface_data + 16 + (size_t)cnt[0] * 4, {n->mem},
-                malloc(sizeof(float) * 50176 * 128)};
-    if (!n->mem || !r.tmp) { free(r.tmp); fb_sface_free(n); return NULL; }
+                (const int8_t *)fb_sface_data + 16 + (size_t)cnt[0] * 4, {n->mem}};
     n->sub = *r.f++;
     n->mul = *r.f++;
     int c = 32;
-    n->stem = sf_conv(&r, 27, 32, 0, 1);
+    n->stem = sf_conv(&r, 3, 32, 27, 1);
     for (int i = 0; i < SF_BLOCKS; ++i) {
-        n->dw[i] = sf_conv(&r, c, c, 1, 1);
+        n->dw[i] = sf_conv(&r, c, c, 9, 1);
         n->pw[i] = sf_conv(&r, c, kSfOut[i], 0, 1);
         c = kSfOut[i];
     }
     n->fc = sf_conv(&r, 50176, 128, 0, 0);
-    free(r.tmp);
     return n;
 }
 
@@ -335,54 +380,80 @@ void fb_sface_free(FbSface *n) {
     free(n);
 }
 
+/* depthwise -> PReLU -> pointwise -> PReLU, pulling input rows from the previous link */
+typedef struct SfLink {
+    const Conv *dw, *pw;
+    int s, stride, have;            /* input size; input rows received */
+    struct SfLink *prev;
+    float *ring[3], *tmp, *panel;   /* rows with a zero pixel at each end */
+} SfLink;
+
+typedef struct SfStem { const FbSface *n; const uint8_t *rgb; float *rows[3]; int at[3]; } SfStem;
+
 size_t fb_sface_scratch(void) {
-    return sizeof(float) * ((size_t)114 * 114 * 64 * 2 + 112 * 27 + 114 * 1024 + 4096);
+    size_t f = 3 * (112 * 3 + 6 + 16) + 49 * 1024 + 1024 * 16 + 64;
+    int s = 112, c = 32;
+    for (int i = 0; i < SF_BLOCKS; ++i) {
+        f += (size_t)4 * ((s + 2) * c + 16);
+        s /= kSfStride[i];
+        c = kSfOut[i];
+    }
+    return f * sizeof(float);
+}
+
+static void sf_stem_row(const FbKernels *K, SfStem *s, int y, float *out) {
+    const float *r[3];
+    for (int i = 0; i < 3; ++i) {
+        const int sy = y - 1 + i, k = (sy + 3) % 3;
+        float *o = s->rows[k];
+        r[i] = o;
+        if (s->at[k] == sy) continue;
+        s->at[k] = sy;
+        memset(o, 0, sizeof(float) * (112 * 3 + 6));
+        if (sy < 0 || sy >= 112) continue;
+        for (int x = 0; x < 112 * 3; ++x) o[x + 3] = (s->rgb[sy * 112 * 3 + x] - s->n->sub) * s->n->mul;
+    }
+    K->conv3(r, 112, 1, 32, s->n->stem.w, s->n->stem.b, out);
+    K->activate(out, 112, 32, s->n->stem.slope);
+}
+
+static void sf_row(const FbKernels *K, SfLink *l, SfStem *stem, int y, float *out) {
+    const int c = l->dw->oc, os = l->s / l->stride, last = y * l->stride + 1;
+    const size_t rs = (size_t)(l->s + 2) * c;
+    const float *r[3];
+    for (; l->have <= last && l->have <= l->s; ++l->have) {
+        float *d = l->ring[l->have % 3];
+        if (l->have == l->s) { memset(d, 0, rs * sizeof(float)); continue; }     /* below the map */
+        if (l->prev) sf_row(K, l->prev, stem, l->have, d + c);
+        else         sf_stem_row(K, stem, l->have, d + c);
+    }
+    for (int i = 0; i < 3; ++i) r[i] = l->ring[(last - 2 + i + 3) % 3];
+    K->depthwise(r, os, c, l->stride, l->dw->w, l->dw->b, l->dw->slope, 1, l->tmp);
+    K->pointwise_q8(l->tmp, os, c, l->pw->oc, l->pw->q, l->pw->scale, l->pw->b, out, l->panel);
+    K->activate(out, os, l->pw->oc, l->pw->slope);
 }
 
 void fb_sface_run(const FbSface *n, const uint8_t *rgb, float out[FB_EMBED_DIM], void *scratch) {
     const FbKernels *K = fb_kernels();
     Arena a = {scratch};
-    /* Every map carries a one-pixel zero border so depthwise rows need no special cases. */
-    float *cur = take(&a, (size_t)114 * 114 * 64), *next = take(&a, (size_t)114 * 114 * 64);
-    float *patch = take(&a, 112 * 27), *row = take(&a, (size_t)114 * 1024);
+    SfStem stem = {n, rgb, {0}, {-9, -9, -9}};
+    SfLink l[SF_BLOCKS];
     int s = 112, c = 32;
-
-    memset(cur, 0, sizeof(float) * 114 * 114 * 32);
-    for (int y = 0; y < 112; ++y) {
-        for (int ky = 0; ky < 3; ++ky) {
-            int sy = y + ky - 1;
-            for (int x = 0; x < 112; ++x)
-                for (int kx = 0; kx < 3; ++kx) {
-                    int sx = x + kx - 1;
-                    int in = sy >= 0 && sy < 112 && sx >= 0 && sx < 112;
-                    const uint8_t *q = rgb + (sy * 112 + sx) * 3;
-                    for (int ch = 0; ch < 3; ++ch)
-                        patch[x * 27 + ch * 9 + ky * 3 + kx] = in ? (q[ch] - n->sub) * n->mul : 0.0f;
-                }
-        }
-        float *d = cur + ((size_t)(y + 1) * 114 + 1) * 32;
-        K->pointwise(patch, 112, 27, 32, n->stem.w, n->stem.b, d);
-        K->activate(d, 112, 32, n->stem.slope);
-    }
+    float *panel = take(&a, 1024 * 16);
+    for (int i = 0; i < 3; ++i) stem.rows[i] = take(&a, 112 * 3 + 6);
     for (int i = 0; i < SF_BLOCKS; ++i) {
-        const int st = kSfStride[i], os = s / st, oc = kSfOut[i];
-        const size_t rs = (size_t)(s + 2) * c, ors = (size_t)(os + 2) * oc;
-        memset(next, 0, sizeof(float) * ors * (os + 2));
-        for (int y = 0; y < os; ++y) {
-            const float *r0 = cur + (size_t)(y * st) * rs;
-            const float *r[3] = {r0, r0 + rs, r0 + 2 * rs};
-            K->depthwise(r, os, c, st, n->dw[i].w, n->dw[i].b, n->dw[i].slope, 1, row);
-            float *d = next + (size_t)(y + 1) * ors + oc;
-            K->pointwise(row, os, c, oc, n->pw[i].w, n->pw[i].b, d);
-            K->activate(d, os, oc, n->pw[i].slope);
+        l[i] = (SfLink){&n->dw[i], &n->pw[i], s, kSfStride[i], 0, i ? &l[i - 1] : NULL, {0}, NULL, panel};
+        for (int k = 0; k < 3; ++k) {               /* zero: borders, and the row above the map */
+            l[i].ring[k] = take(&a, (size_t)(s + 2) * c);
+            memset(l[i].ring[k], 0, sizeof(float) * (s + 2) * c);
         }
-        float *t = cur; cur = next; next = t;
-        s = os;
-        c = oc;
+        l[i].tmp = take(&a, (size_t)(s + 2) * c);
+        s /= kSfStride[i];
+        c = kSfOut[i];
     }
-    for (int y = 0; y < 7; ++y)
-        memcpy(next + (size_t)y * 7 * 1024, cur + ((size_t)(y + 1) * 9 + 1) * 1024, sizeof(float) * 7 * 1024);
-    K->pointwise(next, 1, 50176, 128, n->fc.w, n->fc.b, out);
+    float *feat = take(&a, 49 * 1024);
+    for (int y = 0; y < 7; ++y) sf_row(K, &l[SF_BLOCKS - 1], &stem, y, feat + y * 7 * 1024);
+    K->pointwise_q8(feat, 1, 50176, 128, n->fc.q, n->fc.scale, n->fc.b, out, panel);
     float norm = 0.0f;
     for (int i = 0; i < FB_EMBED_DIM; ++i) norm += out[i] * out[i];
     norm = norm > 0.0f ? 1.0f / sqrtf(norm) : 0.0f;

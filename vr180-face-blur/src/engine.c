@@ -61,8 +61,11 @@ struct FbEngine {
     int mode, strict_i, layout, detail;
     void *id_scratch[64];
     /* embedding work list */
-    struct { int track; float q; float e[FB_EMBED_DIM]; } job[MAX_EMBED];
+    struct { int track; float q; float e[FB_EMBED_DIM]; uint8_t crop[FB_CROP_BYTES]; } job[MAX_EMBED];
     int njobs;
+    /* re-checks of known faces: cropped now, embedded next to the following frame's detection */
+    struct { int track_id; float q; float e[FB_EMBED_DIM]; uint8_t crop[FB_CROP_BYTES]; } late[MAX_EMBED];
+    int nlate;
     const FbImage *src;
     FbFaceInfo info[MAX_TRACKS];
     int ninfo;
@@ -251,6 +254,7 @@ static void predict(const Track *k, int t, Obs *o) {
 static float wrap(float a) { return a > FB_PI ? a - 2 * FB_PI : (a < -FB_PI ? a + 2 * FB_PI : a); }
 
 static void forget_identity(FbEngine *e) {
+    e->nlate = 0;
     for (int i = 0; i < e->ntracks; ++i) {
         Track *k = &e->tracks[i];
         k->person = k->selected = k->sel_person = k->embeds = 0;
@@ -422,13 +426,25 @@ static int is_selected(const char *s, int number) {
     return 0;
 }
 
+static void *id_scratch(FbEngine *e, int thread) {
+    if (!e->id_scratch[thread]) e->id_scratch[thread] = fb_aligned_alloc(fb_sface_scratch());
+    return e->id_scratch[thread];
+}
+
 static void embed_task(void *arg, int i, int thread) {
     FbEngine *e = arg;
-    if (!e->id_scratch[thread]) e->id_scratch[thread] = fb_aligned_alloc(fb_sface_scratch());
+    void *mem = id_scratch(e, thread);
     e->job[i].q = 0.0f;
-    if (e->id_scratch[thread])
-        e->job[i].q = face_embed(g_sface, e->src, &e->g, &e->faces[e->tracks[e->job[i].track].face],
-                                 e->job[i].e, e->id_scratch[thread]);
+    if (!mem) return;
+    e->job[i].q = face_crop(e->src, &e->g, &e->faces[e->tracks[e->job[i].track].face], e->job[i].crop);
+    fb_sface_run(g_sface, e->job[i].crop, e->job[i].e, mem);
+}
+
+static void late_task(void *arg, int i, int thread) {
+    FbEngine *e = arg;
+    void *mem = id_scratch(e, thread);
+    if (mem) fb_sface_run(g_sface, e->late[i].crop, e->late[i].e, mem);
+    else e->late[i].q = 0.0f;
 }
 
 static void remember(FbEngine *e) {
@@ -467,11 +483,40 @@ static void enroll(FbEngine *e, Track *k, const float *emb, float q) {
     }
 }
 
+/* Updates a track's identity from one embedding. */
+static void judge(FbEngine *e, Track *k, const float *emb, float q, const FbParams *p) {
+    const Gallery *g = &e->gallery;
+    const float strict = clampf(p->strictness, 0.0f, 100.0f) * 0.01f;
+    const float need = 0.30f + 0.25f * strict - (p->mode == FB_MODE_ONLY ? 0.06f : 0.0f);
+    float sel = -1.0f, oth = -1.0f;
+    int who = 0;
+    if (q < 0.12f) return;
+    ++k->embeds;
+    if (p->view != FB_VIEW_FINAL) enroll(e, k, emb, q);
+    for (int i = 0; i < g->n; ++i) {
+        const float s = person_similarity(&g->p[i], emb);
+        if (is_selected(p->faces, g->p[i].number)) { if (s > sel) { sel = s; who = g->p[i].number; } }
+        else if (s > oth) oth = s;
+    }
+    k->similarity = sel;
+    k->evidence = k->selected && !k->crowded ? 0.6f * k->evidence + 0.4f * sel : sel;
+    if (sel >= need && sel >= oth) {
+        k->selected = 1;
+        k->sel_person = who;
+    } else if (k->selected && (k->evidence < need - 0.15f || (oth >= need && oth > sel + 0.1f))) {
+        k->selected = 0;
+    }
+}
+
 static void identify(FbEngine *e, int t, const FbParams *p, FbThreads *th) {
     const Gallery *g = &e->gallery;
     int nsel = 0;
     for (int i = 0; i < g->n; ++i) nsel += is_selected(p->faces, g->p[i].number);
-    e->stats.embeddings = 0;
+    e->stats.embeddings = e->nlate;
+    for (int j = 0; j < e->nlate; ++j)          /* results computed during this frame's detection */
+        for (int i = 0; i < e->ntracks; ++i)
+            if (e->tracks[i].id == e->late[j].track_id) judge(e, &e->tracks[i], e->late[j].e, e->late[j].q, p);
+    e->nlate = 0;
     if (!(p->view != FB_VIEW_FINAL || nsel) || !e->ntracks) return;
     if (!sface()) return;
 
@@ -487,6 +532,15 @@ static void identify(FbEngine *e, int t, const FbParams *p, FbThreads *th) {
         const int wait = k->crowded ? 1 : k->selected ? 4 : k->embeds < 6 ? 2 : 8;
         const int unnamed = p->view != FB_VIEW_FINAL && !k->person;
         if (abs(t - k->embed_t) < wait && !unnamed) continue;
+        if (k->embeds && !k->crowded && !unnamed) {
+            if (e->nlate < MAX_EMBED) {
+                e->late[e->nlate].track_id = k->id;
+                e->late[e->nlate].q = face_crop(e->src, &e->g, &e->faces[k->face], e->late[e->nlate].crop);
+                ++e->nlate;
+                k->embed_t = t;
+            }
+            continue;
+        }
         float pr = k->quality + (k->selected ? 3.0f : 0.0f) + (k->embeds == 0 ? 2.0f : 0.0f) +
                    0.05f * clampf((float)abs(t - k->embed_t), 0.0f, 100.0f);
         if (e->njobs == MAX_EMBED && prio[MAX_EMBED - 1] >= pr) continue;
@@ -495,35 +549,11 @@ static void identify(FbEngine *e, int t, const FbParams *p, FbThreads *th) {
         prio[at] = pr;
         e->job[at].track = i;
     }
+    for (int j = 0; j < e->njobs; ++j) e->tracks[e->job[j].track].embed_t = t;
     th->run(th, embed_task, e, e->njobs);
-    e->stats.embeddings = e->njobs;
+    e->stats.embeddings += e->njobs;
 
-    const float strict = clampf(p->strictness, 0.0f, 100.0f) * 0.01f;
-    const float need = 0.30f + 0.25f * strict - (p->mode == FB_MODE_ONLY ? 0.06f : 0.0f);
-    for (int j = 0; j < e->njobs; ++j) {
-        Track *k = &e->tracks[e->job[j].track];
-        const float *emb = e->job[j].e, q = e->job[j].q;
-        k->embed_t = t;
-        if (q < 0.12f) continue;
-        ++k->embeds;
-        if (p->view != FB_VIEW_FINAL) enroll(e, k, emb, q);
-        float sel = -1.0f, oth = -1.0f;
-        int who = 0;
-        for (int i = 0; i < g->n; ++i) {
-            const float s = person_similarity(&g->p[i], emb);
-            if (is_selected(p->faces, g->p[i].number)) { if (s > sel) { sel = s; who = g->p[i].number; } }
-            else if (s > oth) oth = s;
-        }
-        k->similarity = sel;
-        const int match = sel >= need && sel >= oth;
-        k->evidence = k->selected && !k->crowded ? 0.6f * k->evidence + 0.4f * sel : sel;
-        if (match) {
-            k->selected = 1;
-            k->sel_person = who;
-        } else if (k->selected && (k->evidence < need - 0.15f || (oth >= need && oth > sel + 0.1f))) {
-            k->selected = 0;
-        }
-    }
+    for (int j = 0; j < e->njobs; ++j) judge(e, &e->tracks[e->job[j].track], e->job[j].e, e->job[j].q, p);
     /* One person cannot be in two places: the better match wins. */
     for (int i = 0; i < e->ntracks; ++i)
         for (int j = 0; j < e->ntracks; ++j) {
@@ -561,6 +591,10 @@ int fb_engine_render(FbEngine *e, const FbImage *src, const FbImage *dst, double
         e->ntracks = 0;
         e->sig_ok = 0;
     }
+    /* After a jump, faces that are not found again would only leave ghosts. Parallel
+     * export delivers frames slightly out of order, which is not a jump. */
+    if (abs(t - e->t) > 12) e->ntracks = 0;
+    e->t = t;
     if (!e->faces_text || strcmp(e->faces_text, list) != 0 || e->mode != p->mode || e->strict_i != (int)p->strictness) {
         free(e->faces_text);
         e->faces_text = copy_text(list);
@@ -581,7 +615,7 @@ int fb_engine_render(FbEngine *e, const FbImage *src, const FbImage *dst, double
     if (detector_prepare(e->det, &g, src, dst, clampi(p->detail, 0, FB_DETAIL_COUNT - 1), th)) return -1;
     t1 = now_ms(); e->stats.prepare_ms = t1 - t0; t0 = t1;
 
-    if (detector_run(e->det, net, th)) return -1;
+    if (detector_run(e->det, net, th, late_task, e, e->nlate)) return -1;
     t1 = now_ms(); e->stats.detect_ms = t1 - t0; t0 = t1;
 
     pair_eyes(e);

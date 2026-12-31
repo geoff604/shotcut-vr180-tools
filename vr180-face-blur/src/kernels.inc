@@ -60,6 +60,72 @@ static void k_pointwise(const float *in, int n, int ic, int oc, const float *w,
             pw_block(in + x * ic, 1, ic, oc, w + p * ic, bias + p, out + x * oc + p);
 }
 
+/* Expands one cache-sized panel at a time: large int8 layers stay out of main memory's way. */
+static void k_pointwise_q8(const float *in, int n, int ic, int oc, const int8_t *w, const float *scale,
+                           const float *bias, float *out, float *tmp) {
+    static const float zero[16];
+    for (int p = 0; p < oc; p += 16) {
+        enum { RUN = 1024 };                /* inputs per pass, keeps tmp within L2 */
+        for (int i0 = 0; i0 < ic; i0 += RUN) {
+            const int m = ic - i0 < RUN ? ic - i0 : RUN;
+            const int8_t *q = w + (size_t)p * ic + (size_t)i0 * 16;
+            for (int i = 0; i < m * 16; ++i) tmp[i] = q[i];
+            if (ic <= RUN) {
+                int x = 0;
+                for (; x + FB_MR <= n; x += FB_MR) pw_block(in + x * ic, FB_MR, ic, oc, tmp, zero, out + x * oc + p);
+                for (; x < n; ++x) pw_block(in + x * ic, 1, ic, oc, tmp, zero, out + x * oc + p);
+            } else {                        /* fully connected layer: accumulate, one pixel */
+                pw_block(in + i0, 1, m, oc, tmp, i0 ? out + p : zero, out + p);
+            }
+        }
+        for (int x = 0; x < n; ++x)
+            for (int v = 0; v < 16; v += VW) {
+                float *o = out + x * oc + p + v;
+                STORE(o, LOAD(o) * LOAD(scale + p + v) + LOAD(bias + p + v));
+            }
+    }
+}
+
+/* 3x3 convolution of interleaved 3-channel rows; w: panels of 16 outputs, each [27][16]. */
+INL void c3_block(const float *const r[3], int step, int m, const float *w, const float *b, int oc, float *out) {
+    vf a[FB_MR][NV];
+#pragma GCC unroll 8
+    for (int k = 0; k < m; ++k)
+#pragma GCC unroll 4
+        for (int v = 0; v < NV; ++v) a[k][v] = LOAD(b + v * VW);
+    for (int j = 0; j < 3; ++j) {
+        const float *in = r[j];
+        for (int i = 0; i < 9; ++i, w += 16) {
+            vf wv[NV];
+#pragma GCC unroll 4
+            for (int v = 0; v < NV; ++v) wv[v] = LOAD(w + v * VW);
+#pragma GCC unroll 8
+            for (int k = 0; k < m; ++k) {
+                vf x = SPLAT(in[k * step + i]);
+#pragma GCC unroll 4
+                for (int v = 0; v < NV; ++v) a[k][v] += x * wv[v];
+            }
+        }
+    }
+#pragma GCC unroll 8
+    for (int k = 0; k < m; ++k)
+#pragma GCC unroll 4
+        for (int v = 0; v < NV; ++v) STORE(out + k * oc + v * VW, a[k][v]);
+}
+
+static void k_conv3(const float *const r[3], int n, int stride, int oc, const float *w,
+                    const float *bias, float *out) {
+    const int step = 3 * stride;
+    int x = 0;
+    for (; x < n; x += x + FB_MR <= n ? FB_MR : 1) {
+        const float *q[3] = {r[0] + x * step, r[1] + x * step, r[2] + x * step};
+        for (int p = 0; p < oc; p += 16) {
+            if (x + FB_MR <= n) c3_block(q, step, FB_MR, w + p * 27, bias + p, oc, out + x * oc + p);
+            else                c3_block(q, step, 1, w + p * 27, bias + p, oc, out + x * oc + p);
+        }
+    }
+}
+
 INL vf act_v(vf v, const float *slope, int act) {
     const vf z = SPLAT(0.0f);
     if (!act) return v;
@@ -68,24 +134,31 @@ INL vf act_v(vf v, const float *slope, int act) {
     return pos + (v - pos) * LOAD(slope);
 }
 
+/* Weights stay in registers and pixels are walked in short runs that fit in L1. */
 INL void dw_body(const float *const r[3], int n, int c, int stride, const float *w,
                  const float *bias, const float *slope, int act, float *out) {
-    for (int x = 0; x < n; ++x, out += c) {
-        const float *a = r[0] + (ptrdiff_t)x * stride * c;
-        const float *b = r[1] + (ptrdiff_t)x * stride * c;
-        const float *d = r[2] + (ptrdiff_t)x * stride * c;
+    const ptrdiff_t st = (ptrdiff_t)stride * c;
+    for (int x0 = 0; x0 < n; x0 += 12) {
+        const int m = n - x0 < 12 ? n - x0 : 12;
         for (int k = 0; k < c; k += VW) {
-            vf s = LOAD(bias + k);
-            s += LOAD(a + k) * LOAD(w + k);
-            s += LOAD(a + c + k) * LOAD(w + c + k);
-            s += LOAD(a + 2 * c + k) * LOAD(w + 2 * c + k);
-            s += LOAD(b + k) * LOAD(w + 3 * c + k);
-            s += LOAD(b + c + k) * LOAD(w + 4 * c + k);
-            s += LOAD(b + 2 * c + k) * LOAD(w + 5 * c + k);
-            s += LOAD(d + k) * LOAD(w + 6 * c + k);
-            s += LOAD(d + c + k) * LOAD(w + 7 * c + k);
-            s += LOAD(d + 2 * c + k) * LOAD(w + 8 * c + k);
-            STORE(out + k, act_v(s, slope ? slope + k : NULL, act));
+            const float *a = r[0] + x0 * st + k, *b = r[1] + x0 * st + k, *d = r[2] + x0 * st + k;
+            float *o = out + (ptrdiff_t)x0 * c + k;
+            const vf w0 = LOAD(w + k), w1 = LOAD(w + c + k), w2 = LOAD(w + 2 * c + k);
+            const vf w3 = LOAD(w + 3 * c + k), w4 = LOAD(w + 4 * c + k), w5 = LOAD(w + 5 * c + k);
+            const vf w6 = LOAD(w + 6 * c + k), w7 = LOAD(w + 7 * c + k), w8 = LOAD(w + 8 * c + k);
+            const vf b0 = LOAD(bias + k);
+            for (int x = 0; x < m; ++x, a += st, b += st, d += st, o += c) {
+                vf s = b0 + LOAD(a) * w0;
+                s += LOAD(a + c) * w1;
+                s += LOAD(a + 2 * c) * w2;
+                s += LOAD(b) * w3;
+                s += LOAD(b + c) * w4;
+                s += LOAD(b + 2 * c) * w5;
+                s += LOAD(d) * w6;
+                s += LOAD(d + c) * w7;
+                s += LOAD(d + 2 * c) * w8;
+                STORE(o, act_v(s, slope ? slope + k : NULL, act));
+            }
         }
     }
 }
