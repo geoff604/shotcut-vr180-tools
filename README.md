@@ -147,7 +147,7 @@ Your selections are saved in `shotcut.ini` (`addOnServices`), but in Shotcut 26.
 
 - **VR180 Anaglyph Preview:** [README](vr180-anaglyph-preview/README.md) · [Shotcut Setup & Toggle Guide](vr180-anaglyph-preview/docs/usage-and-shotcut-setup.md)
 - **VR180 Stereo Placer:** [README](vr180-stereo-placer/README.md) · [10-Bit Timeline Guide](vr180-stereo-placer/docs/10bit-timeline-guide.md) · [Manual Dual-Track Workflow](vr180-stereo-placer/docs/manual-shotcut-workflow.md) · [Architecture & Math Notes](vr180-stereo-placer/docs/architecture-and-notes.md)
-- **VR180 Face Blur:** [README](vr180-face-blur/README.md) � [Architecture & Notes](vr180-face-blur/docs/architecture-and-notes.md)
+- **VR180 Face Blur:** [README](vr180-face-blur/README.md) · [Architecture & Notes](vr180-face-blur/docs/architecture-and-notes.md)
 
 Optional 8-bit `frei0r` fallbacks (with custom Shotcut Qt 6 QML panels) are included under the `frei0r/` directory of the Anaglyph Preview and Stereo Placer plugins.
 
