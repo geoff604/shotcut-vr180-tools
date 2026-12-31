@@ -59,6 +59,7 @@ Strength, size, softness and the area position can be keyframed.
 | A face is missed | Raise **Detection Sensitivity**, or set **Detection Detail** to *High*. For what is still missed, use **Manual Area: Always Blur This Area** (add another copy of the filter for each further area). |
 | A face is visible just before the blur starts | The plugin only sees the current frame, so it cannot blur a face before it can detect it. Cover that moment with a Manual Area. |
 | Something that is not a face is blurred | Lower **Detection Sensitivity**. |
+| A face shows `?` | It is too small, blurred or turned away to recognize. Play on until it faces the camera, or raise **Settings > Preview Scaling** in Shotcut. A face with `?` is always blurred in *Everyone Except Listed Faces*. |
 | The person to keep gets blurred at times | Go to that moment in the Setup view so the plugin learns the angle. If they show a second number there, list both numbers. Then try a lower **Recognition Strictness**. |
 | Somebody else stays visible | Raise **Recognition Strictness**. |
 | The blur lingers after a person leaves | Lower **Hold After Lost**. |

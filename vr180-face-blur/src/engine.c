@@ -462,6 +462,7 @@ static void remember(FbEngine *e) {
 static void enroll(FbEngine *e, Track *k, const float *emb, float q) {
     Gallery *g = &e->gallery;
     Person *best = NULL, *own = NULL;
+    const int was = k->person;
     float bs = -1.0f, os = -1.0f;
     for (int i = 0; i < g->n; ++i) {
         float s = person_similarity(&g->p[i], emb);
@@ -471,7 +472,9 @@ static void enroll(FbEngine *e, Track *k, const float *emb, float q) {
     if (best && bs >= 0.38f && (!own || own == best || bs > os + 0.1f)) { own = best; os = bs; }
     if (own && os >= 0.25f) {
         k->person = own->number;
-        if (os < 0.6f && q > 0.6f && !k->crowded && own->n < FB_MAX_SAMPLES) { person_add(own, emb); remember(e); }
+        /* Learning a view from a weak match can merge two people for good, and then keeping one of them
+         * visible uncovers the other. So a new track must match well; a known one vouches for its face. */
+        if (os < 0.6f && (own->number == was || os >= 0.5f) && q > 0.6f && !k->crowded && own->n < FB_MAX_SAMPLES) { person_add(own, emb); remember(e); }
         return;
     }
     if (own && !k->crowded) return;     /* odd angle: trust the track */

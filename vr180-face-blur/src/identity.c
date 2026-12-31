@@ -48,8 +48,9 @@ float face_quality(const Geom *g, const Face *f) {
     const EyeFace *q = &f->eye[best_eye(f)];
     float ar, ai, br, bi, err = fit(q, &ar, &ai, &br, &bi);
     float px = sqrtf(ar * ar + ai * ai) / g->ky * 112.0f;       /* crop size in source pixels */
-    float size = clampf((px - 20.0f) / 40.0f, 0.0f, 1.0f);
-    float pose = clampf((11.0f - err) / 6.0f, 0.0f, 1.0f);
+    /* Small faces are nearly as easy to tell apart as large ones, so previews at 360p work too. */
+    float size = clampf((px - 8.0f) / 12.0f, 0.0f, 1.0f);
+    float pose = clampf((13.0f - err) / 6.0f, 0.0f, 1.0f);
     float score = clampf((q->score - 0.45f) / 0.3f, 0.0f, 1.0f);
     return size * pose * score;
 }
