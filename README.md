@@ -1,6 +1,6 @@
 # Shotcut VR180 Tools
 
-OpenFX plugins for editing **Side-by-Side VR180** video in [Shotcut](https://www.shotcut.org/) ([GitHub](https://github.com/mltframework/shotcut)) **26.6+** (MIT License).
+OpenFX VR180 plugins for [Shotcut](https://www.shotcut.org/) ([GitHub](https://github.com/mltframework/shotcut)) **26.6+**: face blur, 3D text and logo placer, anaglyph preview (MIT License).
 
 ## Included Plugins
 
