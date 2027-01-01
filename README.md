@@ -2,6 +2,14 @@
 
 OpenFX VR180 plugins for [Shotcut](https://www.shotcut.org/) ([GitHub](https://github.com/mltframework/shotcut)): face blur, 3D text and logo placer, anaglyph preview (MIT License).
 
+## What Is VR180?
+
+VR180 is a 3D video format that covers the front half of your surroundings: 180° from left to right and from top to bottom. A camera with two wide-angle lenses, set about as far apart as your eyes, records a separate picture for each eye. In a VR headset you can look around and see real depth, as if you were sitting where the camera was. Without a headset, sites such as YouTube can show the same video as a normal flat picture.
+
+It suits anything where being there matters: travel, food, concerts, events, family memories and teaching. Compared with 360° video, it puts all of its detail in front of the viewer, and the person filming can stay out of the picture behind the camera.
+
+While editing, a VR180 video is usually one wide picture with the left eye's view next to the right eye's (*side-by-side*). Most video filters do not know that. A title or a blur must appear in both halves, warped to match the 180° picture and shifted slightly to sit at the right depth, or it looks wrong and is uncomfortable to watch in a headset. The plugins here take care of that in Shotcut.
+
 ## Included Plugins
 
 | Folder | Plugin Name | OpenFX ID | Purpose |
