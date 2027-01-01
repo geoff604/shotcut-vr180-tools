@@ -1,5 +1,6 @@
 # Build outputs & fetched external headers
 build/
+dist/
 openfx/
 *.ofx.bundle/
 *.ofx

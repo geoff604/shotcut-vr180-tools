@@ -1,6 +1,6 @@
 # VR180 Face Blur
 
-An OpenFX plugin for Shotcut that finds, tracks and permanently blurs faces in **side-by-side VR180** video (and flat video).
+An OpenFX plugin for [Shotcut](https://www.shotcut.org/) ([GitHub](https://github.com/mltframework/shotcut)) that finds, tracks and permanently blurs faces in **side-by-side VR180** video (and flat video).
 You choose who stays visible: for example, keep your own face and blur everybody else.
 
 - **Blur everyone except the people you list**, or blur only the people you list. Faces are recognized, so somebody who leaves and comes back, or appears after a cut, keeps the same number.
@@ -11,9 +11,9 @@ You choose who stays visible: for example, keep your own face and blur everybody
 
 ## Quick start
 
-Install and enable the plugin as described in the [main README](../README.md), then add **VR180 Face Blur** to a clip, or to a whole track.
+Install and enable the plugin as described in the [installation guide](../INSTALL.md), then add **VR180 Face Blur** to a clip, or to a whole track.
 
-> **After adding the filter in Shotcut, save the project and open it again.** Until then every face is blurred with the default settings, your changes to the settings do nothing, and a yellow notice on the picture reminds you. This is caused by a bug in Shotcut's handling of OpenFX filters. The same goes for a pasted filter.
+> **After adding the filter in Shotcut, save the project and open it again.** Until then every face is blurred with the default settings, your changes to the settings do nothing, and a yellow notice on the picture reminds you. This is caused by a [bug in Shotcut](https://github.com/mltframework/shotcut/issues/1998). The same goes for a pasted filter.
 
 Every face is now blurred. If that is all you need, you are done.
 

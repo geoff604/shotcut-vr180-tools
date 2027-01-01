@@ -1,8 +1,10 @@
 # VR180 Anaglyph Preview for Shotcut
 
-A lightweight, high-performance OpenFX (8-bit, 16-bit, and 32-bit float) and optional frei0r (8-bit) preview renderer plugin for Shotcut **26.6+** that lets you inspect **Side-by-Side VR180**, **Half-SBS**, and **Top-Bottom** stereo timelines with red/cyan or classic pure red/blue 3D glasses.
+A lightweight, high-performance OpenFX (8-bit, 16-bit, and 32-bit float) and optional frei0r (8-bit) preview renderer plugin for [Shotcut](https://www.shotcut.org/) ([GitHub](https://github.com/mltframework/shotcut)) **26.6+** that lets you inspect **Side-by-Side VR180**, **Half-SBS**, and **Top-Bottom** stereo timelines with red/cyan or classic pure red/blue 3D glasses.
 
 Built as a sibling companion project to `vr180-stereo-placer` (MIT License).
+
+> **Windows:** download the ready-made OpenFX plugin from the [latest release](https://github.com/geoff604/shotcut-vr180-tools/releases/latest) and follow the [installation guide](../INSTALL.md). You only need to build it if you want to change it.
 
 ## Key Highlights
 

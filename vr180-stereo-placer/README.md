@@ -1,6 +1,6 @@
 # VR180 Stereo Placer for Shotcut
 
-Place flat transparent text, logos, and graphics onto side-by-side (SBS) equirectangular VR180 video in **Shotcut** from a **single overlay track (`V2`)**—with true 3D viewing distance (`0.1`–`20.0 m`), yaw, pitch, roll, horizontal FOV, IPD adjustment, and optical infinity lock.
+Place flat transparent text, logos, and graphics onto side-by-side (SBS) equirectangular VR180 video in [Shotcut](https://www.shotcut.org/) ([GitHub](https://github.com/mltframework/shotcut)) from a **single overlay track (`V2`)**—with true 3D viewing distance (`0.1`–`20.0 m`), yaw, pitch, roll, horizontal FOV, IPD adjustment, and optical infinity lock.
 
 This repository includes:
 
@@ -9,6 +9,8 @@ This repository includes:
 - **`tools/`** — CLI stereo pixel-offset calculator (`stereo_offset_calc.py`) and exact 16-bit PNG banding checker (`check_bitdepth.py`).
 - **`docs/`** — Manual dual-track Shotcut guide, 10-bit timeline checklist, and math/architecture notes.
 - **`tests/`** — Python math verification suite (`verify_math.py`).
+
+> **Windows:** download the ready-made OpenFX plugin from the [latest release](https://github.com/geoff604/shotcut-vr180-tools/releases/latest) and follow the [installation guide](../INSTALL.md). You only need to build it if you want to change it.
 
 ## Repository Structure
 

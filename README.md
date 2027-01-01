@@ -1,6 +1,6 @@
 # Shotcut VR180 Tools
 
-OpenFX (and optional 8-bit `frei0r`) plugins for editing **Side-by-Side VR180** video in **Shotcut 26.6+** (MIT License).
+OpenFX plugins for editing **Side-by-Side VR180** video in [Shotcut](https://www.shotcut.org/) ([GitHub](https://github.com/mltframework/shotcut)) **26.6+** (MIT License).
 
 ## Included Plugins
 
@@ -12,15 +12,21 @@ OpenFX (and optional 8-bit `frei0r`) plugins for editing **Side-by-Side VR180** 
 
 `vr180-stereo-placer` also includes CLI helpers ([`stereo_offset_calc.py`](vr180-stereo-placer/tools/stereo_offset_calc.py), [`check_bitdepth.py`](vr180-stereo-placer/tools/check_bitdepth.py)) and workflow guides (manual dual-track method and 10-bit pipeline checklist).
 
+## Download & Install (Windows)
+
+**[Download the latest release](https://github.com/geoff604/shotcut-vr180-tools/releases/latest)**, then follow the [installation guide](INSTALL.md). You do not need to build anything.
+
+`VR180-Tools-All-Windows-x64.zip` has all three OpenFX plugins; the other zip files have one plugin each. What changed in each version is in the [changelog](CHANGELOG.md). On Linux and macOS, build from source as described below.
+
 ## Requirements
 
-- **Shotcut 26.6+** (26.9+ recommended for Adjustment Clips and **Settings > Allow External Plugins**).
-- A C11 compiler (`gcc`, `clang`, or MinGW-w64) and `git` (to fetch the official BSD-licensed OpenFX C headers).
+- **[Shotcut](https://www.shotcut.org/) 26.6+** (26.9+ recommended for Adjustment Clips and **Settings > Allow External Plugins**).
+- To build from source: a C11 compiler (`gcc`, `clang`, or MinGW-w64) and `git` (to fetch the official BSD-licensed OpenFX C headers).
 - Python 3 (optional, to run the tests and CLI utilities; `check_bitdepth.py` uses `numpy`, the face blur tests use `numpy` and `Pillow`).
 
 ---
 
-## Build & Install (Windows — PowerShell, No Admin Required)
+## Build from Source (Windows — PowerShell, No Admin Required)
 
 1. **Install a portable C compiler (one time):**
    ```powershell
@@ -87,9 +93,12 @@ OpenFX (and optional 8-bit `frei0r`) plugins for editing **Side-by-Side VR180** 
      Copy-Item -Recurse -Force vr180-anaglyph-preview\build\VR180AnaglyphPreview.ofx.bundle $dst
      Copy-Item -Recurse -Force vr180-stereo-placer\build\VR180StereoPlacer.ofx.bundle $dst
      Copy-Item -Recurse -Force vr180-face-blur\build\VR180FaceBlur.ofx.bundle $dst
-     [Environment]::SetEnvironmentVariable('OFX_PLUGIN_PATH', $dst, 'User')
+     $old = [Environment]::GetEnvironmentVariable('OFX_PLUGIN_PATH', 'User')
+     if (($old -split ';') -notcontains $dst) {
+       [Environment]::SetEnvironmentVariable('OFX_PLUGIN_PATH', ((@($old, $dst) | Where-Object { $_ }) -join ';'), 'User')
+     }
      ```
-     *(If you already have other folders in `OFX_PLUGIN_PATH`, append `;$dst` instead of overwriting it. Restart Shotcut after setting the variable.)*
+     *(Folders that are already in `OFX_PLUGIN_PATH` are kept. Restart Shotcut after setting the variable.)*
 
    - **Option B — System-wide (run in an elevated PowerShell):**
      ```powershell
@@ -149,7 +158,7 @@ Your selections are saved in `shotcut.ini` (`addOnServices`), but in Shotcut 26.
 - **VR180 Stereo Placer:** [README](vr180-stereo-placer/README.md) · [10-Bit Timeline Guide](vr180-stereo-placer/docs/10bit-timeline-guide.md) · [Manual Dual-Track Workflow](vr180-stereo-placer/docs/manual-shotcut-workflow.md) · [Architecture & Math Notes](vr180-stereo-placer/docs/architecture-and-notes.md)
 - **VR180 Face Blur:** [README](vr180-face-blur/README.md) · [Architecture & Notes](vr180-face-blur/docs/architecture-and-notes.md)
 
-Optional 8-bit `frei0r` fallbacks (with custom Shotcut Qt 6 QML panels) are included under the `frei0r/` directory of the Anaglyph Preview and Stereo Placer plugins.
+The `frei0r/` directories of the Anaglyph Preview and Stereo Placer plugins hold older 8-bit `frei0r` versions (with custom Shotcut Qt 6 QML panels). They are kept as source code for reference and are not part of the releases.
 
 ## License
 
