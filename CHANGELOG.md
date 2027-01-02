@@ -5,10 +5,19 @@ versions follow [Semantic Versioning](https://semver.org/). One version number c
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-02
+
 ### Added
 
 - **VR180 LUT (3D):** applies a `.cube` colour LUT with adjustable, keyframable intensity. It replaces the combination of a mask,
   LUT (3D) and Mask: Apply, which can leak memory in Shotcut 26.11.15.
+
+### Known issues
+
+- Removing a filter, or undoing adding it, does not free its memory until Shotcut is closed, because of a bug in Shotcut
+  ([shotcut#2008](https://github.com/mltframework/shotcut/issues/2008)). It matters most for VR180 Face Blur, at about 70 MB each
+  time for 3840×1920 video. If memory runs low, save the project and restart Shotcut.
+- The known issues of 1.0.0 still apply.
 
 ## [1.0.0] - 2026-12-31
 
@@ -29,4 +38,5 @@ First release, with Windows downloads of the three OpenFX plugins.
 - Shotcut 26.11 must be started with `--experimental` each time to load the plugins.
 - The Linux and macOS builds of VR180 Face Blur have not been tested.
 
+[1.1.0]: https://github.com/geoff604/shotcut-vr180-tools/releases/tag/v1.1.0
 [1.0.0]: https://github.com/geoff604/shotcut-vr180-tools/releases/tag/v1.0.0
