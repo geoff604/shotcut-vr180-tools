@@ -25,6 +25,8 @@ PLUGINS = [
      ["-std=c11", "-static-libgcc", "ofx/vr180_stereo_place_ofx.c"], ["LICENSE"]),
     ("vr180-anaglyph-preview", "VR180AnaglyphPreview", "VR180-Anaglyph-Preview",
      ["-std=c11", "-static-libgcc", "ofx/vr180_anaglyph_ofx.c"], ["LICENSE"]),
+    ("vr180-lut3d", "VR180Lut3D", "VR180-LUT-3D",
+     ["-std=gnu11", "-static-libgcc", "ofx/vr180_lut3d_ofx.c"], ["LICENSE"]),
 ]
 
 
@@ -80,6 +82,9 @@ def main():
         files = {bundle + f"Win64/{name}.ofx": binary, bundle + "Info.plist": os.path.join(src, "ofx", "Info.plist")}
         files.update({bundle + "Resources/" + e: os.path.join(src, e) for e in extra})
         files[bundle + "Resources/OpenFX-LICENSE.txt"] = shared["OpenFX-LICENSE.txt"]
+        panels = os.path.join(src, "shotcut-extension")     # settings panels for Shotcut, next to the bundles in the zip
+        for path, _, names in os.walk(panels):
+            files.update({os.path.relpath(os.path.join(path, n), panels).replace(os.sep, "/"): os.path.join(path, n) for n in names})
         everything.update(files)
         zips.append((zip_name, {**shared, **files}))
     zips.append(("VR180-Tools-All", everything))

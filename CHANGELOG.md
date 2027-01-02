@@ -3,6 +3,13 @@
 All notable changes to this project. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/). One version number covers all plugins in this repository.
 
+## [Unreleased]
+
+### Added
+
+- **VR180 LUT (3D):** applies a `.cube` colour LUT with adjustable, keyframable intensity. It replaces the combination of a mask,
+  LUT (3D) and Mask: Apply, which can leak memory in Shotcut 26.11.15.
+
 ## [1.0.0] - 2026-12-31
 
 First release, with Windows downloads of the three OpenFX plugins.
